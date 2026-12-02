@@ -5,6 +5,8 @@ import path from 'node:path';
 import { env } from './config/env';
 import { errorHandler } from './middlewares/errorHandler';
 import { adminGoodsRouter } from './modules/admin/adminGoods.routes';
+import { adminOrdersRouter } from './modules/admin/adminOrders.routes';
+import { adminUsersRouter } from './modules/admin/adminUsers.routes';
 import { adminUploadsRouter } from './modules/admin/uploads.routes';
 import { authRouter } from './modules/auth/auth.routes';
 import { cartRouter } from './modules/cart/cart.routes';
@@ -54,6 +56,8 @@ export function createApp() {
   apiV1.use('/cart', cartRouter);
   apiV1.use('/orders', ordersRouter);
   apiV1.use('/admin/uploads', adminUploadsRouter);
+  apiV1.use('/admin/orders', adminOrdersRouter);
+  apiV1.use('/admin/users', adminUsersRouter);
   apiV1.use('/admin', adminGoodsRouter);
 
   app.use('/api/v1', apiV1);
