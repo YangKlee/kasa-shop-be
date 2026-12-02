@@ -5,6 +5,7 @@ export default defineConfig({
     environment: 'node',
     fileParallelism: false,
     testTimeout: 30000,
+    setupFiles: ['src/__tests__/setupEnv.ts'],
     include: ['src/**/*.test.ts'],
   },
 });

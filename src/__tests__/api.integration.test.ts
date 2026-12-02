@@ -1,0 +1,799 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import bcrypt from 'bcryptjs';
+import request from 'supertest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createApp } from '../app';
+import { prisma } from '../config/prisma';
+import * as adminUsersService from '../modules/admin/adminUsers.service';
+
+const app = createApp();
+const uploadedTestFiles: string[] = [];
+
+// Minimal valid 1x1 transparent PNG buffer
+const TINY_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+  'base64',
+);
+
+async function resetTestDatabase() {
+  await prisma.payment.deleteMany();
+  await prisma.orderItem.deleteMany();
+  await prisma.order.deleteMany();
+  await prisma.cartItem.deleteMany();
+  await prisma.cart.deleteMany();
+  await prisma.productImage.deleteMany();
+  await prisma.product.deleteMany();
+  await prisma.category.deleteMany();
+  await prisma.refreshToken.deleteMany();
+  await prisma.user.deleteMany();
+}
+
+async function seedAdminForTest(email = 'admin.test@kasashop.vn') {
+  const passwordHash = await bcrypt.hash('Admin123!', 10);
+  return prisma.user.create({
+    data: {
+      email,
+      passwordHash,
+      fullName: 'Quản trị Test',
+      phone: '0909998888',
+      role: 'ADMIN',
+      status: 'ACTIVE',
+    },
+  });
+}
+
+async function loginAs(email: string, password: string) {
+  const res = await request(app)
+    .post('/api/v1/auth/login')
+    .send({ email, password });
+  expect(res.status).toBe(200);
+  return res.body.data as {
+    user: { id: string; email: string; role: string };
+    accessToken: string;
+    refreshToken: string;
+  };
+}
+
+describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
+  beforeAll(async () => {
+    await prisma.$connect();
+  });
+
+  beforeEach(async () => {
+    await resetTestDatabase();
+  });
+
+  afterAll(async () => {
+    await resetTestDatabase();
+    for (const filePath of uploadedTestFiles) {
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+      }
+    }
+    await prisma.$disconnect();
+  });
+
+  it('returns empty catalog cleanly on fresh DB without seed data and validates price range', async () => {
+    const health = await request(app).get('/api/v1/health');
+    expect(health.status).toBe(200);
+    expect(health.body.success).toBe(true);
+
+    const cats = await request(app).get('/api/v1/categories');
+    expect(cats.status).toBe(200);
+    expect(cats.body.data).toEqual([]);
+
+    const prods = await request(app).get('/api/v1/products');
+    expect(prods.status).toBe(200);
+    expect(prods.body.data.items).toEqual([]);
+    expect(prods.body.data.pagination.totalItems).toBe(0);
+
+    const badPrice = await request(app).get(
+      '/api/v1/products?minPrice=500000&maxPrice=100000',
+    );
+    expect(badPrice.status).toBe(400);
+    expect(badPrice.body.success).toBe(false);
+  });
+
+  it('handles register (CUSTOMER only), login, refresh token rotation, profile update, password change, and logout', async () => {
+    const regRes = await request(app).post('/api/v1/auth/register').send({
+      email: 'Customer1@KasaShop.vn',
+      password: 'Password1',
+      confirmPassword: 'Password1',
+      fullName: 'Nguyễn Minh Anh',
+      phone: '0912345678',
+      role: 'ADMIN', // must be ignored
+    });
+
+    expect(regRes.status).toBe(201);
+    expect(regRes.body.data.user.email).toBe('customer1@kasashop.vn');
+    expect(regRes.body.data.user.role).toBe('CUSTOMER');
+    expect(regRes.body.data.user.passwordHash).toBeUndefined();
+
+    const dupRes = await request(app).post('/api/v1/auth/register').send({
+      email: 'customer1@kasashop.vn',
+      password: 'Password1',
+      confirmPassword: 'Password1',
+      fullName: 'Trùng Email',
+      phone: '0912345679',
+    });
+    expect(dupRes.status).toBe(409);
+
+    const refresh1 = regRes.body.data.refreshToken as string;
+    const refreshRes = await request(app)
+      .post('/api/v1/auth/refresh')
+      .send({ refreshToken: refresh1 });
+    expect(refreshRes.status).toBe(200);
+    const access2 = refreshRes.body.data.accessToken as string;
+    const refresh2 = refreshRes.body.data.refreshToken as string;
+    expect(refresh2).not.toBe(refresh1);
+
+    // Reusing rotated token must fail
+    const replayRes = await request(app)
+      .post('/api/v1/auth/refresh')
+      .send({ refreshToken: refresh1 });
+    expect(replayRes.status).toBe(401);
+
+    // Update profile
+    const patchProfile = await request(app)
+      .patch('/api/v1/users/me')
+      .set('Authorization', `Bearer ${access2}`)
+      .send({
+        fullName: 'Nguyễn Minh Anh Updated',
+        phone: '0987654321',
+        defaultAddress: '128 Nguyễn Trãi, Thanh Xuân, Hà Nội',
+      });
+    expect(patchProfile.status).toBe(200);
+    expect(patchProfile.body.data.defaultAddress).toContain('128 Nguyễn Trãi');
+
+    // Change password revokes old refresh token & issues fresh pair
+    const pwdRes = await request(app)
+      .patch('/api/v1/users/me/password')
+      .set('Authorization', `Bearer ${access2}`)
+      .send({
+        currentPassword: 'Password1',
+        newPassword: 'Password2',
+        confirmNewPassword: 'Password2',
+      });
+    expect(pwdRes.status).toBe(200);
+
+    const revokedAfterPwd = await request(app)
+      .post('/api/v1/auth/refresh')
+      .send({ refreshToken: refresh2 });
+    expect(revokedAfterPwd.status).toBe(401);
+
+    // Login with new password & logout
+    const relogin = await loginAs('customer1@kasashop.vn', 'Password2');
+    const logoutRes = await request(app)
+      .post('/api/v1/auth/logout')
+      .send({ refreshToken: relogin.refreshToken });
+    expect(logoutRes.status).toBe(200);
+
+    const afterLogoutRefresh = await request(app)
+      .post('/api/v1/auth/refresh')
+      .send({ refreshToken: relogin.refreshToken });
+    expect(afterLogoutRefresh.status).toBe(401);
+  });
+
+  it('enforces RBAC, uploads product images, performs admin goods CRUD + soft-deactivate, and supports Vietnamese catalog search/filter/detail', async () => {
+    await request(app).post('/api/v1/auth/register').send({
+      email: 'cust@kasashop.vn',
+      password: 'Password1',
+      confirmPassword: 'Password1',
+      fullName: 'Khách Thường',
+      phone: '0911112222',
+    });
+    const custAuth = await loginAs('cust@kasashop.vn', 'Password1');
+
+    await seedAdminForTest();
+    const adminAuth = await loginAs('admin.test@kasashop.vn', 'Admin123!');
+
+    // RBAC checks
+    const guestAdmin = await request(app).get('/api/v1/admin/categories');
+    expect(guestAdmin.status).toBe(401);
+    const custAdmin = await request(app)
+      .get('/api/v1/admin/categories')
+      .set('Authorization', `Bearer ${custAuth.accessToken}`);
+    expect(custAdmin.status).toBe(403);
+
+    // Upload image
+    const badUpload = await request(app)
+      .post('/api/v1/admin/uploads/products')
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .attach('image', Buffer.from('not-an-image'), {
+        filename: 'test.txt',
+        contentType: 'text/plain',
+      });
+    expect(badUpload.status).toBe(400);
+
+    const goodUpload = await request(app)
+      .post('/api/v1/admin/uploads/products')
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .attach('image', TINY_PNG, {
+        filename: 'umbrella.png',
+        contentType: 'image/png',
+      });
+    expect(goodUpload.status).toBe(201);
+    expect(goodUpload.body.data.imageUrl).toMatch(/^\/uploads\/products\/.+\.png$/);
+    uploadedTestFiles.push(
+      path.resolve(process.cwd(), goodUpload.body.data.imageUrl.replace(/^\//, '')),
+    );
+
+    // Create categories
+    const cat1 = await request(app)
+      .post('/api/v1/admin/categories')
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send({
+        code: 'CAT-01',
+        name: 'Ô gấp gọn',
+        description: 'Gấp 3 nhỏ gọn bỏ túi.',
+      });
+    expect(cat1.status).toBe(201);
+
+    const catEmpty = await request(app)
+      .post('/api/v1/admin/categories')
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send({
+        code: 'CAT-TMP',
+        name: 'Danh mục tạm',
+        description: 'Sẽ xóa cứng',
+      });
+    expect(catEmpty.status).toBe(201);
+
+    // Hard delete empty category
+    const delEmpty = await request(app)
+      .delete(`/api/v1/admin/categories/${catEmpty.body.data.id}`)
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`);
+    expect(delEmpty.status).toBe(200);
+    expect(delEmpty.body.data.mode).toBe('DELETED');
+
+    // Create products under cat1 (mixing uploaded image & URL)
+    const p1 = await request(app)
+      .post('/api/v1/admin/products')
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send({
+        categoryId: cat1.body.data.id,
+        skuCode: 'KS-GAP-01',
+        name: 'Ô Gấp Gọn Hoa Anh Đào',
+        price: 250000,
+        stock: 10,
+        description: 'Ô gấp 3 tự động chống thấm tốt.',
+        color: 'Hồng phấn',
+        canopyMaterial: 'Pongee 210T',
+        frameMaterial: 'Hợp kim nhôm',
+        dimensions: 'Mở 98cm, gấp 28cm',
+        weightGrams: 320,
+        images: [
+          {
+            imageUrl: goodUpload.body.data.imageUrl,
+            isThumbnail: true,
+            sortOrder: 0,
+          },
+          {
+            imageUrl: 'https://example.com/umbrella-detail.png',
+            isThumbnail: false,
+            sortOrder: 1,
+          },
+        ],
+      });
+    expect(p1.status).toBe(201);
+
+    const p2 = await request(app)
+      .post('/api/v1/admin/products')
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send({
+        categoryId: cat1.body.data.id,
+        skuCode: 'KS-UV-02',
+        name: 'Ô Chống Nắng UV Pro',
+        price: 550000,
+        stock: 5,
+        description: 'Chống nắng UPF 50+.',
+        color: 'Kem',
+        canopyMaterial: 'Vinyl đen',
+        frameMaterial: 'Carbon',
+        dimensions: 'Mở 105cm',
+        weightGrams: 380,
+      });
+    expect(p2.status).toBe(201);
+
+    // Quick stock update
+    const stockRes = await request(app)
+      .patch(`/api/v1/admin/products/${p1.body.data.id}/stock`)
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send({ stock: 12 });
+    expect(stockRes.status).toBe(200);
+    expect(stockRes.body.data.stock).toBe(12);
+
+    // Public catalog Vietnamese search & sort
+    const searchRes = await request(app).get(
+      '/api/v1/products?keyword=anh%20đào&sort=price_asc',
+    );
+    expect(searchRes.status).toBe(200);
+    expect(searchRes.body.data.items).toHaveLength(1);
+    expect(searchRes.body.data.items[0].skuCode).toBe('KS-GAP-01');
+
+    // Product detail + related
+    const detailRes = await request(app).get(
+      `/api/v1/products/${p1.body.data.slug}`,
+    );
+    expect(detailRes.status).toBe(200);
+    expect(detailRes.body.data.product.images).toHaveLength(2);
+    expect(detailRes.body.data.relatedProducts).toHaveLength(1);
+
+    // Soft-deactivate category with products (BR-007)
+    const softCat = await request(app)
+      .delete(`/api/v1/admin/categories/${cat1.body.data.id}`)
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`);
+    expect(softCat.status).toBe(200);
+    expect(softCat.body.data.mode).toBe('DEACTIVATED');
+
+    // Inactive category hides its products from storefront
+    const hiddenProds = await request(app).get('/api/v1/products');
+    expect(hiddenProds.body.data.items).toEqual([]);
+  });
+
+  it('merges guest cart with stock clamping, enforces atomic checkout stock & rollback, snapshot preservation, mock transfer, anti-IDOR, and order cancellation', async () => {
+    await seedAdminForTest();
+    const adminAuth = await loginAs('admin.test@kasashop.vn', 'Admin123!');
+
+    const cat = (
+      await request(app)
+        .post('/api/v1/admin/categories')
+        .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+        .send({
+          code: 'CAT-UV',
+          name: 'Ô chống nắng',
+          description: 'Chống tia UV',
+        })
+    ).body.data;
+
+    const pLow = (
+      await request(app)
+        .post('/api/v1/admin/products')
+        .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+        .send({
+          categoryId: cat.id,
+          skuCode: 'UV-01',
+          name: 'Ô UV Nhỏ',
+          price: 200000,
+          stock: 3,
+          description: 'Mô tả',
+          color: 'Hồng',
+          canopyMaterial: 'Pongee',
+          frameMaterial: 'Nhôm',
+          dimensions: '95cm',
+          weightGrams: 290,
+        })
+    ).body.data;
+
+    const pHigh = (
+      await request(app)
+        .post('/api/v1/admin/products')
+        .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+        .send({
+          categoryId: cat.id,
+          skuCode: 'UV-02',
+          name: 'Ô UV Cao Cấp',
+          price: 550000,
+          stock: 4,
+          description: 'Mô tả',
+          color: 'Kem',
+          canopyMaterial: 'Pongee 2 lớp',
+          frameMaterial: 'Carbon',
+          dimensions: '110cm',
+          weightGrams: 400,
+        })
+    ).body.data;
+
+    const pOos = (
+      await request(app)
+        .post('/api/v1/admin/products')
+        .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+        .send({
+          categoryId: cat.id,
+          skuCode: 'UV-03',
+          name: 'Ô Hết Hàng',
+          price: 150000,
+          stock: 0,
+          description: 'Mô tả',
+          color: 'Đen',
+          canopyMaterial: 'Nylon',
+          frameMaterial: 'Thép',
+          dimensions: '90cm',
+          weightGrams: 250,
+        })
+    ).body.data;
+
+    await request(app).post('/api/v1/auth/register').send({
+      email: 'buyer1@kasashop.vn',
+      password: 'Password1',
+      confirmPassword: 'Password1',
+      fullName: 'Người Mua 1',
+      phone: '0912000111',
+    });
+    const buyer1 = await loginAs('buyer1@kasashop.vn', 'Password1');
+
+    await request(app).post('/api/v1/auth/register').send({
+      email: 'buyer2@kasashop.vn',
+      password: 'Password1',
+      confirmPassword: 'Password1',
+      fullName: 'Người Mua 2',
+      phone: '0912000222',
+    });
+    const buyer2 = await loginAs('buyer2@kasashop.vn', 'Password1');
+
+    // Merge guest cart (clamp pLow qty 10 -> 3, skip OOS)
+    const mergeRes = await request(app)
+      .post('/api/v1/cart/merge')
+      .set('Authorization', `Bearer ${buyer1.accessToken}`)
+      .send({
+        items: [
+          { productId: pLow.id, quantity: 10 },
+          { productId: pOos.id, quantity: 1 },
+        ],
+      });
+    expect(mergeRes.status).toBe(200);
+    expect(mergeRes.body.data.warnings.length).toBeGreaterThanOrEqual(2);
+    expect(mergeRes.body.data.cart.items).toHaveLength(1);
+    expect(mergeRes.body.data.cart.items[0].quantity).toBe(3);
+
+    // Clear and test shipping fee < 500k (30k) + atomic rollback when another item drops stock
+    await request(app)
+      .delete('/api/v1/cart')
+      .set('Authorization', `Bearer ${buyer1.accessToken}`);
+
+    await request(app)
+      .post('/api/v1/cart/items')
+      .set('Authorization', `Bearer ${buyer1.accessToken}`)
+      .send({ productId: pLow.id, quantity: 2 }); // 400k -> ship 30k
+
+    await request(app)
+      .post('/api/v1/cart/items')
+      .set('Authorization', `Bearer ${buyer1.accessToken}`)
+      .send({ productId: pHigh.id, quantity: 2 });
+
+    // Admin reduces pHigh stock to 1 behind buyer1's back
+    await request(app)
+      .patch(`/api/v1/admin/products/${pHigh.id}/stock`)
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send({ stock: 1 });
+
+    // Checkout must fail 409 & NOT deduct pLow stock (still 3)
+    const failOrder = await request(app)
+      .post('/api/v1/orders')
+      .set('Authorization', `Bearer ${buyer1.accessToken}`)
+      .send({
+        recipientName: 'Người Mua 1',
+        recipientPhone: '0912000111',
+        shippingAddress: '128 Nguyễn Trãi, Hà Nội',
+        paymentMethod: 'COD',
+      });
+    expect(failOrder.status).toBe(409);
+
+    const pLowCheck = await prisma.product.findUniqueOrThrow({
+      where: { id: pLow.id },
+    });
+    expect(pLowCheck.stock).toBe(3);
+
+    // Remove pHigh so cart has 1x pLow (200k -> shipping 30k -> total 230k)
+    await request(app)
+      .delete(`/api/v1/cart/items/${pHigh.id}`)
+      .set('Authorization', `Bearer ${buyer1.accessToken}`);
+    await request(app)
+      .patch(`/api/v1/cart/items/${pLow.id}`)
+      .set('Authorization', `Bearer ${buyer1.accessToken}`)
+      .send({ quantity: 1 });
+
+    const preview = await request(app)
+      .get('/api/v1/orders/preview')
+      .set('Authorization', `Bearer ${buyer1.accessToken}`);
+    expect(preview.status).toBe(200);
+    expect(preview.body.data.shippingFee).toBe(30000);
+    expect(preview.body.data.totalAmount).toBe(230000);
+
+    // Place BANK_TRANSFER order
+    const orderRes = await request(app)
+      .post('/api/v1/orders')
+      .set('Authorization', `Bearer ${buyer1.accessToken}`)
+      .send({
+        recipientName: 'Người Mua 1',
+        recipientPhone: '0912000111',
+        shippingAddress: '128 Nguyễn Trãi, Hà Nội',
+        paymentMethod: 'BANK_TRANSFER',
+      });
+    expect(orderRes.status).toBe(201);
+    const createdOrder = orderRes.body.data;
+    expect(createdOrder.status).toBe('PENDING');
+    expect(createdOrder.payment.status).toBe('UNPAID');
+    expect(createdOrder.bankTransferInfo.transferContent).toBe(
+      `KASA ${createdOrder.orderCode}`,
+    );
+
+    // Stock deducted from 3 -> 2
+    const afterOrderProduct = await prisma.product.findUniqueOrThrow({
+      where: { id: pLow.id },
+    });
+    expect(afterOrderProduct.stock).toBe(2);
+
+    // Admin updates product price/name; snapshot must stay untouched (BR-002)
+    await request(app)
+      .patch(`/api/v1/admin/products/${pLow.id}`)
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send({ name: 'Ô UV Đổi Tên', price: 999000 });
+
+    // Also deleting ordered product soft-deactivates (BR-007)
+    const delOrdered = await request(app)
+      .delete(`/api/v1/admin/products/${pLow.id}`)
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`);
+    expect(delOrdered.status).toBe(200);
+    expect(delOrdered.body.data.mode).toBe('DEACTIVATED');
+
+    // Anti-IDOR check for buyer2
+    const idorGet = await request(app)
+      .get(`/api/v1/orders/${createdOrder.id}`)
+      .set('Authorization', `Bearer ${buyer2.accessToken}`);
+    expect(idorGet.status).toBe(404);
+
+    // Buyer1 confirms bank transfer
+    const confirmRes = await request(app)
+      .post(`/api/v1/orders/${createdOrder.id}/confirm-transfer`)
+      .set('Authorization', `Bearer ${buyer1.accessToken}`);
+    expect(confirmRes.status).toBe(200);
+    expect(confirmRes.body.data.payment.status).toBe('PENDING_VERIFICATION');
+    expect(confirmRes.body.data.items[0].productNameSnapshot).toBe('Ô UV Nhỏ');
+    expect(confirmRes.body.data.items[0].unitPriceSnapshot).toBe(200000);
+
+    // Duplicate confirm fails 409
+    const dupConfirm = await request(app)
+      .post(`/api/v1/orders/${createdOrder.id}/confirm-transfer`)
+      .set('Authorization', `Bearer ${buyer1.accessToken}`);
+    expect(dupConfirm.status).toBe(409);
+
+    // Buyer1 cancels PENDING order -> stock restored from 2 -> 3
+    const cancelRes = await request(app)
+      .post(`/api/v1/orders/${createdOrder.id}/cancel`)
+      .set('Authorization', `Bearer ${buyer1.accessToken}`)
+      .send({ reason: 'Đổi ý' });
+    expect(cancelRes.status).toBe(200);
+    expect(cancelRes.body.data.status).toBe('CANCELLED');
+
+    const afterCancelProduct = await prisma.product.findUniqueOrThrow({
+      where: { id: pLow.id },
+    });
+    expect(afterCancelProduct.stock).toBe(3);
+
+    // Freeship >= 500k order check with pHigh (price 550k, stock 1)
+    await request(app)
+      .post('/api/v1/cart/items')
+      .set('Authorization', `Bearer ${buyer2.accessToken}`)
+      .send({ productId: pHigh.id, quantity: 1 });
+    const freeOrder = await request(app)
+      .post('/api/v1/orders')
+      .set('Authorization', `Bearer ${buyer2.accessToken}`)
+      .send({
+        recipientName: 'Người Mua 2',
+        recipientPhone: '0912000222',
+        shippingAddress: '45 Lê Lợi, Quy Nhơn',
+        paymentMethod: 'COD',
+      });
+    expect(freeOrder.status).toBe(201);
+    expect(freeOrder.body.data.shippingFee).toBe(0);
+    expect(freeOrder.body.data.totalAmount).toBe(550000);
+  });
+
+  it('enforces admin order transitions, mock payment approvals, user lock immediate rejection, and BR-008 last-admin protection', async () => {
+    const admin1 = await seedAdminForTest('admin1@kasashop.vn');
+    const admin1Auth = await loginAs('admin1@kasashop.vn', 'Admin123!');
+
+    // Create second admin + customer via adminUsers API
+    const createAdmin2 = await request(app)
+      .post('/api/v1/admin/users')
+      .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+      .send({
+        email: 'admin2@kasashop.vn',
+        password: 'Password1',
+        fullName: 'Admin Phụ',
+        phone: '0901112222',
+        role: 'ADMIN',
+      });
+    expect(createAdmin2.status).toBe(201);
+    const admin2Id = createAdmin2.body.data.id as string;
+
+    const createCust = await request(app)
+      .post('/api/v1/admin/users')
+      .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+      .send({
+        email: 'locked.cust@kasashop.vn',
+        password: 'Password1',
+        fullName: 'Khách Sẽ Khóa',
+        phone: '0903334444',
+        role: 'CUSTOMER',
+      });
+    expect(createCust.status).toBe(201);
+    const custId = createCust.body.data.id as string;
+    const custAuth = await loginAs('locked.cust@kasashop.vn', 'Password1');
+
+    // Lock customer -> existing access token immediately rejected 403!
+    const lockCust = await request(app)
+      .patch(`/api/v1/admin/users/${custId}/status`)
+      .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+      .send({ status: 'LOCKED' });
+    expect(lockCust.status).toBe(200);
+
+    const custMeAfterLock = await request(app)
+      .get('/api/v1/users/me')
+      .set('Authorization', `Bearer ${custAuth.accessToken}`);
+    expect(custMeAfterLock.status).toBe(403);
+
+    // Self-lock and self-demote blocked (BR-008)
+    const selfLock = await request(app)
+      .patch(`/api/v1/admin/users/${admin1.id}/status`)
+      .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+      .send({ status: 'LOCKED' });
+    expect(selfLock.status).toBe(400);
+
+    const selfDemote = await request(app)
+      .patch(`/api/v1/admin/users/${admin1.id}/role`)
+      .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+      .send({ role: 'CUSTOMER' });
+    expect(selfDemote.status).toBe(400);
+
+    // Demote admin2 succeeds because admin1 remains active
+    const demoteAdmin2 = await request(app)
+      .patch(`/api/v1/admin/users/${admin2Id}/role`)
+      .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+      .send({ role: 'CUSTOMER' });
+    expect(demoteAdmin2.status).toBe(200);
+
+    // Last active admin protection (BR-008): cannot lock or demote sole active admin1
+    await expect(
+      adminUsersService.updateAdminUserStatus('system-actor', admin1.id, 'LOCKED'),
+    ).rejects.toThrow(/quản trị viên đang hoạt động cuối cùng/);
+    await expect(
+      adminUsersService.updateAdminUserRole('system-actor', admin1.id, 'CUSTOMER'),
+    ).rejects.toThrow(/quản trị viên đang hoạt động cuối cùng/);
+
+    // Unlock customer and verify BANK_TRANSFER + full SHIPPING -> COMPLETED + Admin approval
+    await request(app)
+      .patch(`/api/v1/admin/users/${custId}/status`)
+      .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+      .send({ status: 'ACTIVE' });
+    const unlockedCust = await loginAs('locked.cust@kasashop.vn', 'Password1');
+
+    const cat = (
+      await request(app)
+        .post('/api/v1/admin/categories')
+        .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+        .send({ code: 'C1', name: 'Ô Cán Dài', description: 'Cổ điển' })
+    ).body.data;
+    const prod = (
+      await request(app)
+        .post('/api/v1/admin/products')
+        .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+        .send({
+          categoryId: cat.id,
+          skuCode: 'CD-01',
+          name: 'Ô Cán Dài Gỗ',
+          price: 520000,
+          stock: 5,
+          description: 'Mô tả',
+          color: 'Nâu',
+          canopyMaterial: 'Pongee',
+          frameMaterial: 'Gỗ & Carbon',
+          dimensions: '112cm',
+          weightGrams: 480,
+        })
+    ).body.data;
+
+    await request(app)
+      .post('/api/v1/cart/items')
+      .set('Authorization', `Bearer ${unlockedCust.accessToken}`)
+      .send({ productId: prod.id, quantity: 2 });
+    const ord = (
+      await request(app)
+        .post('/api/v1/orders')
+        .set('Authorization', `Bearer ${unlockedCust.accessToken}`)
+        .send({
+          recipientName: 'Khách A',
+          recipientPhone: '0903334444',
+          shippingAddress: '10 Lê Duẩn, Quy Nhơn',
+          paymentMethod: 'COD',
+        })
+    ).body.data;
+
+    // Invalid jump PENDING -> COMPLETED must fail
+    const badJump = await request(app)
+      .patch(`/api/v1/admin/orders/${ord.id}/status`)
+      .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+      .send({ status: 'COMPLETED' });
+    expect(badJump.status).toBe(400);
+
+    // PENDING -> CONFIRMED
+    const conf = await request(app)
+      .patch(`/api/v1/admin/orders/${ord.id}/status`)
+      .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+      .send({ status: 'CONFIRMED' });
+    expect(conf.status).toBe(200);
+
+    // Customer cannot cancel CONFIRMED order
+    const custCancelConfirmed = await request(app)
+      .post(`/api/v1/orders/${ord.id}/cancel`)
+      .set('Authorization', `Bearer ${unlockedCust.accessToken}`);
+    expect(custCancelConfirmed.status).toBe(400);
+
+    // Confirm COD payment (UNPAID -> PAID)
+    const payCod = await request(app)
+      .patch(`/api/v1/admin/orders/${ord.id}/payment`)
+      .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+      .send({ status: 'PAID' });
+    expect(payCod.status).toBe(200);
+    expect(payCod.body.data.payment.status).toBe('PAID');
+
+    // Admin cancels CONFIRMED -> restores stock 3 -> 5, then marks REFUNDED
+    const adminCancel = await request(app)
+      .patch(`/api/v1/admin/orders/${ord.id}/status`)
+      .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+      .send({ status: 'CANCELLED', cancelReason: 'Khách đổi địa chỉ' });
+    expect(adminCancel.status).toBe(200);
+    const restoredProd = await prisma.product.findUniqueOrThrow({
+      where: { id: prod.id },
+    });
+    expect(restoredProd.stock).toBe(5);
+
+    const refundRes = await request(app)
+      .patch(`/api/v1/admin/orders/${ord.id}/payment`)
+      .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+      .send({ status: 'REFUNDED' });
+    expect(refundRes.status).toBe(200);
+    expect(refundRes.body.data.payment.status).toBe('REFUNDED');
+
+    // BANK_TRANSFER flow: UNPAID cannot skip to PAID, must confirm transfer first, then CONFIRMED -> SHIPPING -> COMPLETED
+    await request(app)
+      .post('/api/v1/cart/items')
+      .set('Authorization', `Bearer ${unlockedCust.accessToken}`)
+      .send({ productId: prod.id, quantity: 1 });
+    const btOrd = (
+      await request(app)
+        .post('/api/v1/orders')
+        .set('Authorization', `Bearer ${unlockedCust.accessToken}`)
+        .send({
+          recipientName: 'Khách A',
+          recipientPhone: '0903334444',
+          shippingAddress: '10 Lê Duẩn, Quy Nhơn',
+          paymentMethod: 'BANK_TRANSFER',
+        })
+    ).body.data;
+
+    const skipPaid = await request(app)
+      .patch(`/api/v1/admin/orders/${btOrd.id}/payment`)
+      .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+      .send({ status: 'PAID' });
+    expect(skipPaid.status).toBe(400);
+
+    await request(app)
+      .post(`/api/v1/orders/${btOrd.id}/confirm-transfer`)
+      .set('Authorization', `Bearer ${unlockedCust.accessToken}`);
+
+    const approveBt = await request(app)
+      .patch(`/api/v1/admin/orders/${btOrd.id}/payment`)
+      .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+      .send({ status: 'PAID' });
+    expect(approveBt.status).toBe(200);
+    expect(approveBt.body.data.payment.status).toBe('PAID');
+
+    await request(app)
+      .patch(`/api/v1/admin/orders/${btOrd.id}/status`)
+      .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+      .send({ status: 'CONFIRMED' });
+    await request(app)
+      .patch(`/api/v1/admin/orders/${btOrd.id}/status`)
+      .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+      .send({ status: 'SHIPPING' });
+    const completeRes = await request(app)
+      .patch(`/api/v1/admin/orders/${btOrd.id}/status`)
+      .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+      .send({ status: 'COMPLETED' });
+    expect(completeRes.status).toBe(200);
+    expect(completeRes.body.data.status).toBe('COMPLETED');
+  });
+});
