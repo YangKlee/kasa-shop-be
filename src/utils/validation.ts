@@ -35,7 +35,10 @@ export function formatZodErrors(error: z.ZodError): FieldError[] {
   }));
 }
 
-export function parseOrThrow<T>(schema: z.ZodType<T>, data: unknown): T {
+export function parseOrThrow<S extends z.ZodTypeAny>(
+  schema: S,
+  data: unknown,
+): z.output<S> {
   const result = schema.safeParse(data);
   if (!result.success) {
     const errors = formatZodErrors(result.error);

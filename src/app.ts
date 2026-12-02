@@ -5,6 +5,7 @@ import path from 'node:path';
 import { env } from './config/env';
 import { errorHandler } from './middlewares/errorHandler';
 import { authRouter } from './modules/auth/auth.routes';
+import { catalogRouter } from './modules/catalog/catalog.routes';
 import { usersRouter } from './modules/users/users.routes';
 import { AppError } from './utils/errors';
 import { sendSuccess } from './utils/response';
@@ -45,6 +46,7 @@ export function createApp() {
 
   apiV1.use('/auth', authRouter);
   apiV1.use('/users', usersRouter);
+  apiV1.use('/', catalogRouter);
 
   app.use('/api/v1', apiV1);
 
