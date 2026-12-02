@@ -15,18 +15,31 @@ Backend API cho hệ thống thương mại điện tử bán ô **Kasa Shop**, 
    ```
    Cập nhật `DATABASE_URL`, `TEST_DATABASE_URL`, các khóa `JWT_*`, thông tin ngân hàng mock (`BANK_*`) và thông tin tạo Admin đầu tiên (`ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_FULL_NAME`, `ADMIN_PHONE`).
 
-2. Tạo hai cơ sở dữ liệu trống trên MySQL:
-   ```sql
-   CREATE DATABASE IF NOT EXISTS kasa_shop CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-   CREATE DATABASE IF NOT EXISTS kasa_shop_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-   ```
-
-3. Cài đặt phụ thuộc và chạy migration:
+2. Cài đặt phụ thuộc và tạo Prisma Client:
    ```bash
    npm install
    npm run prisma:generate
-   npm run prisma:deploy
    ```
+
+3. Khởi tạo cơ sở dữ liệu trống (chọn 1 trong 2 cách):
+
+   - **Cách 1 (Khuyến nghị — Prisma Migration):**
+     Tạo hai cơ sở dữ liệu trống trên MySQL rồi chạy migration:
+     ```sql
+     CREATE DATABASE IF NOT EXISTS kasa_shop CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+     CREATE DATABASE IF NOT EXISTS kasa_shop_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+     ```
+     ```bash
+     npm run prisma:deploy
+     ```
+
+   - **Cách 2 (Import trực tiếp tệp SQL thuần):**
+     Sử dụng tệp [`database/kasa_shop.sql`](./database/kasa_shop.sql) (đã bao gồm `CREATE DATABASE IF NOT EXISTS kasa_shop`, `USE kasa_shop` và đủ 10 bảng + khóa ngoại, không chứa dữ liệu mẫu):
+     - **HeidiSQL / phpMyAdmin / MySQL Workbench:** Mở và chạy trực tiếp tệp `database/kasa_shop.sql`.
+     - **MySQL CLI:**
+       ```bash
+       mysql -u root < database/kasa_shop.sql
+       ```
 
 4. Tạo tài khoản Admin đầu tiên (hệ thống hoàn toàn không có dữ liệu mẫu):
    ```bash
