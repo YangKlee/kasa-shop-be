@@ -796,4 +796,119 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
     expect(completeRes.status).toBe(200);
     expect(completeRes.body.data.status).toBe('COMPLETED');
   });
+
+  it('allows admin to update another user profile (keeping email immutable) and reset passwords with refresh token revocation while blocking self-reset', async () => {
+    const admin1 = await seedAdminForTest('admin.main@kasashop.vn');
+    const admin1Auth = await loginAs('admin.main@kasashop.vn', 'Admin123!');
+
+    const admin2Res = await request(app)
+      .post('/api/v1/admin/users')
+      .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+      .send({
+        email: 'admin.sub@kasashop.vn',
+        password: 'OldPassword1',
+        fullName: 'Admin Phụ',
+        phone: '0901112233',
+        role: 'ADMIN',
+      });
+    expect(admin2Res.status).toBe(201);
+    const admin2Id = admin2Res.body.data.id as string;
+
+    const custReg = await request(app).post('/api/v1/auth/register').send({
+      email: 'target.cust@kasashop.vn',
+      password: 'CustOld123',
+      confirmPassword: 'CustOld123',
+      fullName: 'Khách Gốc',
+      phone: '0912345670',
+    });
+    expect(custReg.status).toBe(201);
+    const custId = custReg.body.data.user.id as string;
+    const custAccess = custReg.body.data.accessToken as string;
+    const custRefresh = custReg.body.data.refreshToken as string;
+
+    // Customer cannot call admin profile update or password reset
+    const forbiddenProfile = await request(app)
+      .patch(`/api/v1/admin/users/${custId}`)
+      .set('Authorization', `Bearer ${custAccess}`)
+      .send({ fullName: 'Hacked', phone: '0912345670' });
+    expect(forbiddenProfile.status).toBe(403);
+
+    const forbiddenReset = await request(app)
+      .patch(`/api/v1/admin/users/${custId}/password`)
+      .set('Authorization', `Bearer ${custAccess}`)
+      .send({ newPassword: 'NewPassword1', confirmNewPassword: 'NewPassword1' });
+    expect(forbiddenReset.status).toBe(403);
+
+    // Admin updates customer profile & attempts to pass email (must be ignored)
+    const editRes = await request(app)
+      .patch(`/api/v1/admin/users/${custId}`)
+      .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+      .send({
+        email: 'changed@example.com',
+        fullName: 'Khách Đã Sửa',
+        phone: '0988777666',
+        defaultAddress: '200 Quang Trung, Quy Nhơn',
+      });
+    expect(editRes.status).toBe(200);
+    expect(editRes.body.data.email).toBe('target.cust@kasashop.vn');
+    expect(editRes.body.data.fullName).toBe('Khách Đã Sửa');
+    expect(editRes.body.data.phone).toBe('0988777666');
+    expect(editRes.body.data.defaultAddress).toBe('200 Quang Trung, Quy Nhơn');
+    expect(editRes.body.data.passwordHash).toBeUndefined();
+
+    // Missing user -> 404; bad phone -> 400
+    const missingEdit = await request(app)
+      .patch('/api/v1/admin/users/non-existent-id')
+      .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+      .send({ fullName: 'Valid Name', phone: '0988777666' });
+    expect(missingEdit.status).toBe(404);
+
+    const badPhoneEdit = await request(app)
+      .patch(`/api/v1/admin/users/${custId}`)
+      .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+      .send({ fullName: 'Valid Name', phone: '12345' });
+    expect(badPhoneEdit.status).toBe(400);
+
+    // Self password reset on admin endpoint blocked (400)
+    const selfReset = await request(app)
+      .patch(`/api/v1/admin/users/${admin1.id}/password`)
+      .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+      .send({ newPassword: 'NewAdmin123', confirmNewPassword: 'NewAdmin123' });
+    expect(selfReset.status).toBe(400);
+
+    // Mismatched confirm password -> 400
+    const mismatchReset = await request(app)
+      .patch(`/api/v1/admin/users/${custId}/password`)
+      .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+      .send({ newPassword: 'CustNew123', confirmNewPassword: 'Different123' });
+    expect(mismatchReset.status).toBe(400);
+
+    // Admin resets customer password -> revokes old refresh token & new password works
+    const resetCust = await request(app)
+      .patch(`/api/v1/admin/users/${custId}/password`)
+      .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+      .send({ newPassword: 'CustNew123', confirmNewPassword: 'CustNew123' });
+    expect(resetCust.status).toBe(200);
+    expect(resetCust.body.data.passwordHash).toBeUndefined();
+
+    const refreshAfterReset = await request(app)
+      .post('/api/v1/auth/refresh')
+      .send({ refreshToken: custRefresh });
+    expect(refreshAfterReset.status).toBe(401);
+
+    const oldLoginFail = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email: 'target.cust@kasashop.vn', password: 'CustOld123' });
+    expect(oldLoginFail.status).toBe(401);
+
+    await loginAs('target.cust@kasashop.vn', 'CustNew123');
+
+    // Admin resets another ADMIN's password
+    const resetAdmin2 = await request(app)
+      .patch(`/api/v1/admin/users/${admin2Id}/password`)
+      .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
+      .send({ newPassword: 'AdminNew123', confirmNewPassword: 'AdminNew123' });
+    expect(resetAdmin2.status).toBe(200);
+    await loginAs('admin.sub@kasashop.vn', 'AdminNew123');
+  });
 });

@@ -8,5 +8,10 @@ adminUsersRouter.use(requireAuth, requireRole('ADMIN'));
 
 adminUsersRouter.get('/', adminUsersController.listUsers);
 adminUsersRouter.post('/', adminUsersController.createUser);
+adminUsersRouter.patch('/:id', adminUsersController.updateUserProfile);
+adminUsersRouter.patch(
+  '/:id/password',
+  adminUsersController.resetUserPassword,
+);
 adminUsersRouter.patch('/:id/role', adminUsersController.updateUserRole);
 adminUsersRouter.patch('/:id/status', adminUsersController.updateUserStatus);

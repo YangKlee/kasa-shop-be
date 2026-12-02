@@ -4,6 +4,8 @@ import { sendSuccess } from '../../utils/response';
 import { parseOrThrow } from '../../utils/validation';
 import {
   adminCreateUserSchema,
+  adminResetUserPasswordSchema,
+  adminUpdateUserProfileSchema,
   adminUpdateUserRoleSchema,
   adminUpdateUserStatusSchema,
   adminUsersQuerySchema,
@@ -45,5 +47,32 @@ export const updateUserStatus = asyncHandler(
       input.status,
     );
     sendSuccess(res, 200, 'Cập nhật trạng thái tài khoản thành công.', user);
+  },
+);
+
+export const updateUserProfile = asyncHandler(
+  async (req: Request, res: Response) => {
+    const id = String(req.params.id ?? '').trim();
+    const input = parseOrThrow(adminUpdateUserProfileSchema, req.body);
+    const user = await adminUsersService.updateAdminUserProfile(id, input);
+    sendSuccess(res, 200, 'Cập nhật hồ sơ người dùng thành công.', user);
+  },
+);
+
+export const resetUserPassword = asyncHandler(
+  async (req: Request, res: Response) => {
+    const id = String(req.params.id ?? '').trim();
+    const input = parseOrThrow(adminResetUserPasswordSchema, req.body);
+    const user = await adminUsersService.resetAdminUserPassword(
+      req.user!.id,
+      id,
+      input.newPassword,
+    );
+    sendSuccess(
+      res,
+      200,
+      'Đặt lại mật khẩu và thu hồi phiên đăng nhập cũ thành công.',
+      user,
+    );
   },
 );

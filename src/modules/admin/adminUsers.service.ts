@@ -5,6 +5,7 @@ import { PUBLIC_USER_SELECT } from '../../middlewares/auth';
 import { AppError } from '../../utils/errors';
 import type {
   AdminCreateUserInput,
+  AdminUpdateUserProfileInput,
   AdminUsersQueryInput,
 } from './adminUsers.schema';
 
@@ -183,6 +184,74 @@ export async function updateAdminUserStatus(
         data: { revokedAt: new Date() },
       });
     }
+
+    return updated;
+  });
+}
+
+export async function updateAdminUserProfile(
+  targetUserId: string,
+  input: AdminUpdateUserProfileInput,
+) {
+  const existing = await prisma.user.findUnique({
+    where: { id: targetUserId },
+    select: { id: true },
+  });
+
+  if (!existing) {
+    throw new AppError(404, 'Không tìm thấy tài khoản người dùng.');
+  }
+
+  const normalizedAddress =
+    input.defaultAddress && input.defaultAddress.trim().length > 0
+      ? input.defaultAddress.trim()
+      : null;
+
+  return prisma.user.update({
+    where: { id: targetUserId },
+    data: {
+      fullName: input.fullName,
+      phone: input.phone,
+      defaultAddress: normalizedAddress,
+    },
+    select: ADMIN_USER_SELECT,
+  });
+}
+
+export async function resetAdminUserPassword(
+  actorUserId: string,
+  targetUserId: string,
+  newPassword: string,
+) {
+  if (actorUserId === targetUserId) {
+    throw new AppError(
+      400,
+      'Không thể tự đặt lại mật khẩu của chính mình tại trang quản trị. Vui lòng sử dụng mục Đổi mật khẩu trong Hồ sơ cá nhân.',
+    );
+  }
+
+  const existing = await prisma.user.findUnique({
+    where: { id: targetUserId },
+    select: { id: true },
+  });
+
+  if (!existing) {
+    throw new AppError(404, 'Không tìm thấy tài khoản người dùng.');
+  }
+
+  const passwordHash = await bcrypt.hash(newPassword, 10);
+
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.user.update({
+      where: { id: targetUserId },
+      data: { passwordHash },
+      select: ADMIN_USER_SELECT,
+    });
+
+    await tx.refreshToken.updateMany({
+      where: { userId: targetUserId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
 
     return updated;
   });
