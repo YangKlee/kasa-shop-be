@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import path from 'node:path';
 import { env } from './config/env';
 import { errorHandler } from './middlewares/errorHandler';
+import { adminDashboardRouter } from './modules/admin/adminDashboard.routes';
 import { adminGoodsRouter } from './modules/admin/adminGoods.routes';
 import { adminOrdersRouter } from './modules/admin/adminOrders.routes';
 import { adminUsersRouter } from './modules/admin/adminUsers.routes';
@@ -55,6 +56,7 @@ export function createApp() {
   apiV1.use('/', catalogRouter);
   apiV1.use('/cart', cartRouter);
   apiV1.use('/orders', ordersRouter);
+  apiV1.use('/admin/dashboard', adminDashboardRouter);
   apiV1.use('/admin/uploads', adminUploadsRouter);
   apiV1.use('/admin/orders', adminOrdersRouter);
   apiV1.use('/admin/users', adminUsersRouter);
