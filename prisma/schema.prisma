@@ -1,0 +1,215 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  CUSTOMER
+}
+
+enum UserStatus {
+  ACTIVE
+  LOCKED
+}
+
+enum CatalogStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  SHIPPING
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  COD
+  BANK_TRANSFER
+}
+
+enum PaymentStatus {
+  UNPAID
+  PENDING_VERIFICATION
+  PAID
+  REFUNDED
+}
+
+model User {
+  id             String         @id @default(cuid()) @db.VarChar(64)
+  email          String         @unique @db.VarChar(191)
+  passwordHash   String         @db.VarChar(255)
+  fullName       String         @db.VarChar(120)
+  phone          String         @db.VarChar(20)
+  defaultAddress String?        @db.VarChar(255)
+  role           UserRole       @default(CUSTOMER)
+  status         UserStatus     @default(ACTIVE)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  refreshTokens  RefreshToken[]
+  cart           Cart?
+  orders         Order[]
+
+  @@index([role, status])
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid()) @db.VarChar(64)
+  userId    String    @db.VarChar(64)
+  tokenHash String    @unique @db.VarChar(191)
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+model Category {
+  id          String        @id @default(cuid()) @db.VarChar(64)
+  code        String        @unique @db.VarChar(64)
+  name        String        @unique @db.VarChar(191)
+  slug        String        @unique @db.VarChar(191)
+  description String        @db.Text
+  status      CatalogStatus @default(ACTIVE)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  products    Product[]
+
+  @@index([status])
+  @@map("categories")
+}
+
+model Product {
+  id             String         @id @default(cuid()) @db.VarChar(64)
+  categoryId     String         @db.VarChar(64)
+  skuCode        String         @unique @db.VarChar(64)
+  name           String         @db.VarChar(191)
+  slug           String         @unique @db.VarChar(191)
+  price          Int
+  stock          Int            @default(0)
+  description    String         @db.Text
+  color          String         @db.VarChar(100)
+  canopyMaterial String         @db.VarChar(150)
+  frameMaterial  String         @db.VarChar(150)
+  dimensions     String         @db.VarChar(150)
+  weightGrams    Int
+  status         CatalogStatus  @default(ACTIVE)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  category       Category       @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  images         ProductImage[]
+  cartItems      CartItem[]
+  orderItems     OrderItem[]
+
+  @@index([categoryId])
+  @@index([status])
+  @@index([price])
+  @@index([createdAt])
+  @@map("products")
+}
+
+model ProductImage {
+  id          String  @id @default(cuid()) @db.VarChar(64)
+  productId   String  @db.VarChar(64)
+  imageUrl    String  @db.VarChar(500)
+  isThumbnail Boolean @default(false)
+  sortOrder   Int     @default(0)
+  product     Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, sortOrder])
+  @@map("product_images")
+}
+
+model Cart {
+  id        String     @id @default(cuid()) @db.VarChar(64)
+  userId    String     @unique @db.VarChar(64)
+  updatedAt DateTime   @updatedAt
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items     CartItem[]
+
+  @@map("carts")
+}
+
+model CartItem {
+  id        String   @id @default(cuid()) @db.VarChar(64)
+  cartId    String   @db.VarChar(64)
+  productId String   @db.VarChar(64)
+  quantity  Int
+  addedAt   DateTime @default(now())
+  cart      Cart     @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([cartId, productId])
+  @@index([productId])
+  @@map("cart_items")
+}
+
+model Order {
+  id              String      @id @default(cuid()) @db.VarChar(64)
+  orderCode       String      @unique @db.VarChar(64)
+  userId          String      @db.VarChar(64)
+  recipientName   String      @db.VarChar(120)
+  recipientPhone  String      @db.VarChar(20)
+  shippingAddress String      @db.VarChar(255)
+  note            String?     @db.Text
+  subtotalAmount  Int
+  shippingFee     Int
+  totalAmount     Int
+  status          OrderStatus @default(PENDING)
+  cancelReason    String?     @db.Text
+  cancelledAt     DateTime?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  user            User        @relation(fields: [userId], references: [id], onDelete: Restrict)
+  items           OrderItem[]
+  payment         Payment?
+
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("orders")
+}
+
+model OrderItem {
+  id                  String  @id @default(cuid()) @db.VarChar(64)
+  orderId             String  @db.VarChar(64)
+  productId           String  @db.VarChar(64)
+  productNameSnapshot String  @db.VarChar(191)
+  thumbnailSnapshot   String  @db.VarChar(500)
+  unitPriceSnapshot   Int
+  quantity            Int
+  lineTotal           Int
+  order               Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product             Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([orderId])
+  @@index([productId])
+  @@map("order_items")
+}
+
+model Payment {
+  id                  String        @id @default(cuid()) @db.VarChar(64)
+  orderId             String        @unique @db.VarChar(64)
+  method              PaymentMethod
+  status              PaymentStatus @default(UNPAID)
+  amount              Int
+  transferReference   String?       @db.VarChar(120)
+  customerConfirmedAt DateTime?
+  paidAt              DateTime?
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+  order               Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@map("payments")
+}
