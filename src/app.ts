@@ -26,13 +26,16 @@ export function createApp() {
     }),
   );
 
-  const allowedOrigins = env.CORS_ORIGIN.split(',')
-    .map((origin) => origin.trim())
+  const allowedOrigins = env.CORS_ORIGIN.split(/[,;]/)
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
     .filter(Boolean);
 
   app.use(
     cors({
-      origin: allowedOrigins.length > 0 ? allowedOrigins : true,
+      origin:
+        allowedOrigins.length === 0 || allowedOrigins.includes('*')
+          ? true
+          : allowedOrigins,
       credentials: true,
     }),
   );
