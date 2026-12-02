@@ -13,23 +13,31 @@ export const adminUsersQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
 
-export const adminCreateUserSchema = z.object({
-  email: emailSchema,
-  password: passwordSchema,
-  fullName: z
-    .string({ required_error: 'Vui lòng nhập họ tên.' })
-    .trim()
-    .min(2, 'Họ tên phải có từ 2 đến 100 ký tự.')
-    .max(100, 'Họ tên tối đa 100 ký tự.'),
-  phone: phoneSchema,
-  role: z.enum(['ADMIN', 'CUSTOMER']).default('CUSTOMER'),
-  defaultAddress: z
-    .string()
-    .trim()
-    .max(255, 'Địa chỉ mặc định tối đa 255 ký tự.')
-    .nullable()
-    .optional(),
-});
+export const adminCreateUserSchema = z
+  .object({
+    email: emailSchema,
+    password: passwordSchema,
+    confirmPassword: z.string({
+      required_error: 'Vui lòng xác nhận mật khẩu.',
+    }),
+    fullName: z
+      .string({ required_error: 'Vui lòng nhập họ tên.' })
+      .trim()
+      .min(2, 'Họ tên phải có từ 2 đến 100 ký tự.')
+      .max(100, 'Họ tên tối đa 100 ký tự.'),
+    phone: phoneSchema,
+    role: z.enum(['ADMIN', 'CUSTOMER']).default('CUSTOMER'),
+    defaultAddress: z
+      .string()
+      .trim()
+      .max(255, 'Địa chỉ mặc định tối đa 255 ký tự.')
+      .nullable()
+      .optional(),
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    path: ['confirmPassword'],
+    message: 'Mật khẩu xác nhận không khớp.',
+  });
 
 export const adminUpdateUserRoleSchema = z.object({
   role: z.enum(['ADMIN', 'CUSTOMER'], {

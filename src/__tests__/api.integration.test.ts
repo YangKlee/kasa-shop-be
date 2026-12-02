@@ -592,6 +592,7 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
       .send({
         email: 'admin2@kasashop.vn',
         password: 'Password1',
+        confirmPassword: 'Password1',
         fullName: 'Admin Phụ',
         phone: '0901112222',
         role: 'ADMIN',
@@ -605,6 +606,7 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
       .send({
         email: 'locked.cust@kasashop.vn',
         password: 'Password1',
+        confirmPassword: 'Password1',
         fullName: 'Khách Sẽ Khóa',
         phone: '0903334444',
         role: 'CUSTOMER',
@@ -807,6 +809,7 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
       .send({
         email: 'admin.sub@kasashop.vn',
         password: 'OldPassword1',
+        confirmPassword: 'OldPassword1',
         fullName: 'Admin Phụ',
         phone: '0901112233',
         role: 'ADMIN',
@@ -910,5 +913,300 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
       .send({ newPassword: 'AdminNew123', confirmNewPassword: 'AdminNew123' });
     expect(resetAdmin2.status).toBe(200);
     await loginAs('admin.sub@kasashop.vn', 'AdminNew123');
+  });
+
+  it('requires confirmPassword when creating admin users and returns accurate dashboard summary stats', async () => {
+    await seedAdminForTest('admin.dash@kasashop.vn');
+    const adminAuth = await loginAs('admin.dash@kasashop.vn', 'Admin123!');
+
+    // Missing confirmPassword -> 400
+    const missingConfirm = await request(app)
+      .post('/api/v1/admin/users')
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send({
+        email: 'missing.confirm@kasashop.vn',
+        password: 'Password1',
+        fullName: 'Thiếu Xác Nhận',
+        phone: '0901234001',
+        role: 'CUSTOMER',
+      });
+    expect(missingConfirm.status).toBe(400);
+
+    // Mismatched confirmPassword -> 400
+    const mismatchConfirm = await request(app)
+      .post('/api/v1/admin/users')
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send({
+        email: 'mismatch.confirm@kasashop.vn',
+        password: 'Password1',
+        confirmPassword: 'Password2',
+        fullName: 'Sai Xác Nhận',
+        phone: '0901234002',
+        role: 'CUSTOMER',
+      });
+    expect(mismatchConfirm.status).toBe(400);
+
+    // Matching confirmPassword -> 201
+    const createdCust = await request(app)
+      .post('/api/v1/admin/users')
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send({
+        email: 'cust.dash@kasashop.vn',
+        password: 'Password1',
+        confirmPassword: 'Password1',
+        fullName: 'Khách Dashboard',
+        phone: '0901234003',
+        role: 'CUSTOMER',
+      });
+    expect(createdCust.status).toBe(201);
+    expect(createdCust.body.data.passwordHash).toBeUndefined();
+    const custId = createdCust.body.data.id as string;
+    const custAuth = await loginAs('cust.dash@kasashop.vn', 'Password1');
+
+    // Also create one locked customer
+    const lockedHash = await bcrypt.hash('Password1', 10);
+    await prisma.user.create({
+      data: {
+        email: 'locked.dash@kasashop.vn',
+        passwordHash: lockedHash,
+        fullName: 'Khách Bị Khóa',
+        phone: '0901234004',
+        role: 'CUSTOMER',
+        status: 'LOCKED',
+      },
+    });
+
+    // Dashboard authorization checks: 401 unauthenticated, 403 customer
+    const unauthDash = await request(app).get('/api/v1/admin/dashboard');
+    expect(unauthDash.status).toBe(401);
+
+    const custDash = await request(app)
+      .get('/api/v1/admin/dashboard')
+      .set('Authorization', `Bearer ${custAuth.accessToken}`);
+    expect(custDash.status).toBe(403);
+
+    // Seed categories, products (including low-stock ACTIVE, high-stock ACTIVE, and low-stock INACTIVE), and orders
+    const activeCat = await prisma.category.create({
+      data: {
+        code: 'CAT-DASH-1',
+        name: 'Ô Gấp Dashboard',
+        slug: 'o-gap-dashboard',
+        description: 'Danh mục đang hoạt động',
+        status: 'ACTIVE',
+      },
+    });
+    await prisma.category.create({
+      data: {
+        code: 'CAT-DASH-2',
+        name: 'Ô Ẩn Dashboard',
+        slug: 'o-an-dashboard',
+        description: 'Danh mục ngừng bán',
+        status: 'INACTIVE',
+      },
+    });
+
+    const lowStockActiveProd = await prisma.product.create({
+      data: {
+        categoryId: activeCat.id,
+        skuCode: 'SKU-LOW-1',
+        name: 'Ô Sắp Hết Hàng',
+        slug: 'o-sap-het-hang',
+        price: 250000,
+        stock: 3,
+        description: 'Sắp hết',
+        color: 'Hồng',
+        canopyMaterial: 'Pongee',
+        frameMaterial: 'Nhôm',
+        dimensions: '98cm',
+        weightGrams: 300,
+        status: 'ACTIVE',
+        images: {
+          create: [
+            {
+              imageUrl: '/uploads/products/low.png',
+              isThumbnail: true,
+              sortOrder: 0,
+            },
+          ],
+        },
+      },
+    });
+
+    await prisma.product.create({
+      data: {
+        categoryId: activeCat.id,
+        skuCode: 'SKU-HIGH-1',
+        name: 'Ô Tồn Kho Nhiều',
+        slug: 'o-ton-kho-nhieu',
+        price: 300000,
+        stock: 20,
+        description: 'Còn nhiều',
+        color: 'Kem',
+        canopyMaterial: 'Pongee',
+        frameMaterial: 'Thép',
+        dimensions: '105cm',
+        weightGrams: 380,
+        status: 'ACTIVE',
+      },
+    });
+
+    await prisma.product.create({
+      data: {
+        categoryId: activeCat.id,
+        skuCode: 'SKU-INACT-1',
+        name: 'Ô Ngừng Bán Ít Tồn',
+        slug: 'o-ngung-ban-it-ton',
+        price: 180000,
+        stock: 1,
+        description: 'Ngừng bán',
+        color: 'Xám',
+        canopyMaterial: 'Pongee',
+        frameMaterial: 'Nhôm',
+        dimensions: '95cm',
+        weightGrams: 280,
+        status: 'INACTIVE',
+      },
+    });
+
+    const t0 = new Date('2026-01-01T10:00:00.000Z');
+    const t1 = new Date('2026-01-02T10:00:00.000Z');
+    const t2 = new Date('2026-01-03T10:00:00.000Z');
+    const t3 = new Date('2026-01-04T10:00:00.000Z');
+
+    // 1. CONFIRMED + PAID -> counted in revenue (300,000)
+    await prisma.order.create({
+      data: {
+        orderCode: 'KS-DASH-001',
+        userId: custId,
+        recipientName: 'Khách 1',
+        recipientPhone: '0901234003',
+        shippingAddress: 'Hà Nội',
+        subtotalAmount: 270000,
+        shippingFee: 30000,
+        totalAmount: 300000,
+        status: 'CONFIRMED',
+        createdAt: t0,
+        payment: {
+          create: {
+            method: 'BANK_TRANSFER',
+            status: 'PAID',
+            amount: 300000,
+          },
+        },
+      },
+    });
+
+    // 2. COMPLETED + UNPAID (COD) -> counted in revenue (200,000)
+    await prisma.order.create({
+      data: {
+        orderCode: 'KS-DASH-002',
+        userId: custId,
+        recipientName: 'Khách 2',
+        recipientPhone: '0901234003',
+        shippingAddress: 'Hà Nội',
+        subtotalAmount: 170000,
+        shippingFee: 30000,
+        totalAmount: 200000,
+        status: 'COMPLETED',
+        createdAt: t1,
+        payment: {
+          create: {
+            method: 'COD',
+            status: 'UNPAID',
+            amount: 200000,
+          },
+        },
+      },
+    });
+
+    // 3. PENDING + UNPAID -> NOT counted in revenue
+    await prisma.order.create({
+      data: {
+        orderCode: 'KS-DASH-003',
+        userId: custId,
+        recipientName: 'Khách 3',
+        recipientPhone: '0901234003',
+        shippingAddress: 'Hà Nội',
+        subtotalAmount: 120000,
+        shippingFee: 30000,
+        totalAmount: 150000,
+        status: 'PENDING',
+        createdAt: t2,
+        payment: {
+          create: {
+            method: 'COD',
+            status: 'UNPAID',
+            amount: 150000,
+          },
+        },
+      },
+    });
+
+    // 4. CANCELLED + PAID -> NOT counted in revenue (cancelled)
+    await prisma.order.create({
+      data: {
+        orderCode: 'KS-DASH-004',
+        userId: custId,
+        recipientName: 'Khách 4',
+        recipientPhone: '0901234003',
+        shippingAddress: 'Hà Nội',
+        subtotalAmount: 500000,
+        shippingFee: 0,
+        totalAmount: 500000,
+        status: 'CANCELLED',
+        createdAt: t3,
+        payment: {
+          create: {
+            method: 'BANK_TRANSFER',
+            status: 'PAID',
+            amount: 500000,
+          },
+        },
+      },
+    });
+
+    const dashRes = await request(app)
+      .get('/api/v1/admin/dashboard')
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`);
+    expect(dashRes.status).toBe(200);
+
+    const summary = dashRes.body.data;
+    expect(summary.revenue).toBe(500000);
+    expect(summary.orders).toEqual({
+      total: 4,
+      pending: 1,
+      confirmed: 1,
+      shipping: 0,
+      completed: 1,
+      cancelled: 1,
+    });
+    expect(summary.products).toEqual({
+      total: 3,
+      active: 2,
+      inactive: 1,
+      lowStockCount: 1,
+      lowStockThreshold: 5,
+    });
+    expect(summary.categories).toEqual({
+      total: 2,
+      active: 1,
+    });
+    expect(summary.users).toEqual({
+      total: 3,
+      active: 2,
+      locked: 1,
+      admins: 1,
+      customers: 2,
+    });
+    expect(summary.recentOrders).toHaveLength(4);
+    expect(summary.recentOrders[0].orderCode).toBe('KS-DASH-004');
+    expect(summary.recentOrders[3].orderCode).toBe('KS-DASH-001');
+    expect(summary.lowStockProducts).toHaveLength(1);
+    expect(summary.lowStockProducts[0]).toMatchObject({
+      id: lowStockActiveProd.id,
+      skuCode: 'SKU-LOW-1',
+      stock: 3,
+      thumbnailUrl: '/uploads/products/low.png',
+    });
   });
 });
