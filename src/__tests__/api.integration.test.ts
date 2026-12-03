@@ -89,6 +89,7 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
     expect(prods.status).toBe(200);
     expect(prods.body.data.items).toEqual([]);
     expect(prods.body.data.pagination.totalItems).toBe(0);
+    expect(prods.body.data.priceRange).toEqual({ min: 0, max: 1_000_000 });
 
     const badPrice = await request(app).get(
       '/api/v1/products?minPrice=500000&maxPrice=100000',
@@ -259,7 +260,7 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
         price: 250000,
         stock: 10,
         description: 'Ô gấp 3 tự động chống thấm tốt.',
-        color: 'Hồng phấn',
+        color: 'PINK',
         canopyMaterial: 'Pongee 210T',
         frameMaterial: 'Hợp kim nhôm',
         dimensions: 'Mở 98cm, gấp 28cm',
@@ -289,7 +290,7 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
         price: 550000,
         stock: 5,
         description: 'Chống nắng UPF 50+.',
-        color: 'Kem',
+        color: 'BEIGE',
         canopyMaterial: 'Vinyl đen',
         frameMaterial: 'Carbon',
         dimensions: 'Mở 105cm',
@@ -358,7 +359,7 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
           price: 200000,
           stock: 3,
           description: 'Mô tả',
-          color: 'Hồng',
+          color: 'PINK',
           canopyMaterial: 'Pongee',
           frameMaterial: 'Nhôm',
           dimensions: '95cm',
@@ -376,7 +377,7 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
           price: 550000,
           stock: 4,
           description: 'Mô tả',
-          color: 'Kem',
+          color: 'BEIGE',
           canopyMaterial: 'Pongee 2 lớp',
           frameMaterial: 'Carbon',
           dimensions: '110cm',
@@ -394,7 +395,7 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
           price: 150000,
           stock: 0,
           description: 'Mô tả',
-          color: 'Đen',
+          color: 'BLACK',
           canopyMaterial: 'Nylon',
           frameMaterial: 'Thép',
           dimensions: '90cm',
@@ -676,7 +677,7 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
           price: 520000,
           stock: 5,
           description: 'Mô tả',
-          color: 'Nâu',
+          color: 'BROWN',
           canopyMaterial: 'Pongee',
           frameMaterial: 'Gỗ & Carbon',
           dimensions: '112cm',
@@ -1011,7 +1012,7 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
         price: 250000,
         stock: 3,
         description: 'Sắp hết',
-        color: 'Hồng',
+        color: 'PINK',
         canopyMaterial: 'Pongee',
         frameMaterial: 'Nhôm',
         dimensions: '98cm',
@@ -1038,7 +1039,7 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
         price: 300000,
         stock: 20,
         description: 'Còn nhiều',
-        color: 'Kem',
+        color: 'BEIGE',
         canopyMaterial: 'Pongee',
         frameMaterial: 'Thép',
         dimensions: '105cm',
@@ -1056,7 +1057,7 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
         price: 180000,
         stock: 1,
         description: 'Ngừng bán',
-        color: 'Xám',
+        color: 'GRAY',
         canopyMaterial: 'Pongee',
         frameMaterial: 'Nhôm',
         dimensions: '95cm',
@@ -1315,7 +1316,7 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
       price: 290000,
       stock: 8,
       description: 'Thiết kế hoa anh đào.',
-      color: 'Hồng',
+      color: 'PINK',
       canopyMaterial: 'Pongee',
       frameMaterial: 'Hợp kim nhôm',
       dimensions: '98cm',
@@ -1426,5 +1427,172 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
       'Ô trong suốt',
       'Ô trong suốt!',
     ]);
+  });
+
+  it('validates ProductColor enum, supports color/colors filtering and dynamic priceRange, and defaults empty images to no-image.svg', async () => {
+    await seedAdminForTest();
+    const adminAuth = await loginAs('admin.test@kasashop.vn', 'Admin123!');
+
+    const cat = (
+      await request(app)
+        .post('/api/v1/admin/categories')
+        .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+        .send({ name: 'Ô Màu Sắc', description: 'Danh mục kiểm thử màu' })
+    ).body.data;
+
+    // 1. Reject invalid free-text / unknown color on POST
+    const badCreate = await request(app)
+      .post('/api/v1/admin/products')
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send({
+        categoryId: cat.id,
+        name: 'Ô Màu Lỗi',
+        price: 250000,
+        stock: 5,
+        description: 'Mô tả',
+        color: 'Hồng phấn',
+        canopyMaterial: 'Pongee',
+        frameMaterial: 'Nhôm',
+        dimensions: '98cm',
+        weightGrams: 300,
+      });
+    expect(badCreate.status).toBe(400);
+
+    // 2. Create PINK and BEIGE products under 1,000,000 VND (images empty -> no-image.svg)
+    const prodPink = (
+      await request(app)
+        .post('/api/v1/admin/products')
+        .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+        .send({
+          categoryId: cat.id,
+          name: 'Ô Hồng Sakura',
+          price: 250000,
+          stock: 6,
+          description: 'Ô màu hồng',
+          color: 'PINK',
+          canopyMaterial: 'Pongee',
+          frameMaterial: 'Nhôm',
+          dimensions: '98cm',
+          weightGrams: 300,
+          images: [],
+        })
+    ).body.data;
+    expect(prodPink.color).toBe('PINK');
+
+    const prodBeige = (
+      await request(app)
+        .post('/api/v1/admin/products')
+        .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+        .send({
+          categoryId: cat.id,
+          name: 'Ô Be Cổ Điển',
+          price: 400000,
+          stock: 4,
+          description: 'Ô màu be',
+          color: 'BEIGE',
+          canopyMaterial: 'Pongee',
+          frameMaterial: 'Gỗ',
+          dimensions: '105cm',
+          weightGrams: 390,
+          images: [],
+        })
+    ).body.data;
+    expect(prodBeige.color).toBe('BEIGE');
+
+    // Reject invalid color on PATCH
+    const badPatch = await request(app)
+      .patch(`/api/v1/admin/products/${prodPink.id}`)
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send({ color: 'INVALID_COLOR' });
+    expect(badPatch.status).toBe(400);
+
+    // Default floor priceRange = { min: 0, max: 1_000_000 } when max <= 1,000,000
+    const floorRangeRes = await request(app).get('/api/v1/products');
+    expect(floorRangeRes.status).toBe(200);
+    expect(floorRangeRes.body.data.priceRange).toEqual({
+      min: 0,
+      max: 1_000_000,
+    });
+
+    // 3. Create BLACK product at 1,250,000 VND -> priceRange.max rounds up to 1,300,000
+    const prodBlack = (
+      await request(app)
+        .post('/api/v1/admin/products')
+        .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+        .send({
+          categoryId: cat.id,
+          name: 'Ô Đen Cao Cấp',
+          price: 1250000,
+          stock: 3,
+          description: 'Ô đen cao cấp',
+          color: 'BLACK',
+          canopyMaterial: 'Pongee cao cấp',
+          frameMaterial: 'Carbon',
+          dimensions: '110cm',
+          weightGrams: 420,
+          images: [],
+        })
+    ).body.data;
+    expect(prodBlack.color).toBe('BLACK');
+
+    const dynamicRangeRes = await request(app).get('/api/v1/products');
+    expect(dynamicRangeRes.status).toBe(200);
+    expect(dynamicRangeRes.body.data.priceRange).toEqual({
+      min: 0,
+      max: 1_300_000,
+    });
+
+    // 4. Multi-color & single-color filters + invalid color query rejection
+    const multiColorRes = await request(app).get(
+      '/api/v1/products?colors=PINK,BEIGE&sort=price_asc',
+    );
+    expect(multiColorRes.status).toBe(200);
+    expect(
+      multiColorRes.body.data.items.map((p: { id: string }) => p.id),
+    ).toEqual([prodPink.id, prodBeige.id]);
+
+    const singleColorRes = await request(app).get('/api/v1/products?color=BLACK');
+    expect(singleColorRes.status).toBe(200);
+    expect(
+      singleColorRes.body.data.items.map((p: { id: string }) => p.id),
+    ).toEqual([prodBlack.id]);
+
+    const badColorQuery = await request(app).get(
+      '/api/v1/products?colors=BLACK,INVALID',
+    );
+    expect(badColorQuery.status).toBe(400);
+
+    // 5. Product without images defaults to /images/products/no-image.svg in cart & order snapshot
+    await request(app).post('/api/v1/auth/register').send({
+      email: 'color.buyer@kasashop.vn',
+      password: 'Password1',
+      confirmPassword: 'Password1',
+      fullName: 'Khách Kiểm Thử',
+      phone: '0911223344',
+    });
+    const buyer = await loginAs('color.buyer@kasashop.vn', 'Password1');
+
+    const cartRes = await request(app)
+      .post('/api/v1/cart/items')
+      .set('Authorization', `Bearer ${buyer.accessToken}`)
+      .send({ productId: prodPink.id, quantity: 1 });
+    expect(cartRes.status).toBe(200);
+    expect(cartRes.body.data.items[0].product.thumbnailUrl).toBe(
+      '/images/products/no-image.svg',
+    );
+
+    const orderRes = await request(app)
+      .post('/api/v1/orders')
+      .set('Authorization', `Bearer ${buyer.accessToken}`)
+      .send({
+        recipientName: 'Khách Kiểm Thử',
+        recipientPhone: '0911223344',
+        shippingAddress: '123 Nguyễn Trãi, Hà Nội',
+        paymentMethod: 'COD',
+      });
+    expect(orderRes.status).toBe(201);
+    expect(orderRes.body.data.items[0].thumbnailSnapshot).toBe(
+      '/images/products/no-image.svg',
+    );
   });
 });
