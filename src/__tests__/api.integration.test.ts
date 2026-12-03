@@ -9,6 +9,8 @@ import * as adminUsersService from '../modules/admin/adminUsers.service';
 
 const app = createApp();
 const uploadedTestFiles: string[] = [];
+const UPPERCASE_UUID_V4_REGEX =
+  /^[0-9A-F]{8}-[0-9A-F]{4}-4[0-9A-F]{3}-[89AB][0-9A-F]{3}-[0-9A-F]{12}$/;
 
 // Minimal valid 1x1 transparent PNG buffer
 const TINY_PNG = Buffer.from(
@@ -224,21 +226,21 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
       .post('/api/v1/admin/categories')
       .set('Authorization', `Bearer ${adminAuth.accessToken}`)
       .send({
-        code: 'CAT-01',
         name: 'Ô gấp gọn',
         description: 'Gấp 3 nhỏ gọn bỏ túi.',
       });
     expect(cat1.status).toBe(201);
+    expect(cat1.body.data.code).toMatch(UPPERCASE_UUID_V4_REGEX);
 
     const catEmpty = await request(app)
       .post('/api/v1/admin/categories')
       .set('Authorization', `Bearer ${adminAuth.accessToken}`)
       .send({
-        code: 'CAT-TMP',
         name: 'Danh mục tạm',
         description: 'Sẽ xóa cứng',
       });
     expect(catEmpty.status).toBe(201);
+    expect(catEmpty.body.data.code).toMatch(UPPERCASE_UUID_V4_REGEX);
 
     // Hard delete empty category
     const delEmpty = await request(app)
@@ -253,7 +255,6 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
       .set('Authorization', `Bearer ${adminAuth.accessToken}`)
       .send({
         categoryId: cat1.body.data.id,
-        skuCode: 'KS-GAP-01',
         name: 'Ô Gấp Gọn Hoa Anh Đào',
         price: 250000,
         stock: 10,
@@ -277,13 +278,13 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
         ],
       });
     expect(p1.status).toBe(201);
+    expect(p1.body.data.skuCode).toMatch(UPPERCASE_UUID_V4_REGEX);
 
     const p2 = await request(app)
       .post('/api/v1/admin/products')
       .set('Authorization', `Bearer ${adminAuth.accessToken}`)
       .send({
         categoryId: cat1.body.data.id,
-        skuCode: 'KS-UV-02',
         name: 'Ô Chống Nắng UV Pro',
         price: 550000,
         stock: 5,
@@ -295,6 +296,7 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
         weightGrams: 380,
       });
     expect(p2.status).toBe(201);
+    expect(p2.body.data.skuCode).toMatch(UPPERCASE_UUID_V4_REGEX);
 
     // Quick stock update
     const stockRes = await request(app)
@@ -310,7 +312,7 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
     );
     expect(searchRes.status).toBe(200);
     expect(searchRes.body.data.items).toHaveLength(1);
-    expect(searchRes.body.data.items[0].skuCode).toBe('KS-GAP-01');
+    expect(searchRes.body.data.items[0].skuCode).toBe(p1.body.data.skuCode);
 
     // Product detail + related
     const detailRes = await request(app).get(
@@ -341,7 +343,6 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
         .post('/api/v1/admin/categories')
         .set('Authorization', `Bearer ${adminAuth.accessToken}`)
         .send({
-          code: 'CAT-UV',
           name: 'Ô chống nắng',
           description: 'Chống tia UV',
         })
@@ -353,7 +354,6 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
         .set('Authorization', `Bearer ${adminAuth.accessToken}`)
         .send({
           categoryId: cat.id,
-          skuCode: 'UV-01',
           name: 'Ô UV Nhỏ',
           price: 200000,
           stock: 3,
@@ -372,7 +372,6 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
         .set('Authorization', `Bearer ${adminAuth.accessToken}`)
         .send({
           categoryId: cat.id,
-          skuCode: 'UV-02',
           name: 'Ô UV Cao Cấp',
           price: 550000,
           stock: 4,
@@ -391,7 +390,6 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
         .set('Authorization', `Bearer ${adminAuth.accessToken}`)
         .send({
           categoryId: cat.id,
-          skuCode: 'UV-03',
           name: 'Ô Hết Hàng',
           price: 150000,
           stock: 0,
@@ -666,7 +664,7 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
       await request(app)
         .post('/api/v1/admin/categories')
         .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
-        .send({ code: 'C1', name: 'Ô Cán Dài', description: 'Cổ điển' })
+        .send({ name: 'Ô Cán Dài', description: 'Cổ điển' })
     ).body.data;
     const prod = (
       await request(app)
@@ -674,7 +672,6 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
         .set('Authorization', `Bearer ${admin1Auth.accessToken}`)
         .send({
           categoryId: cat.id,
-          skuCode: 'CD-01',
           name: 'Ô Cán Dài Gỗ',
           price: 520000,
           stock: 5,
@@ -1208,5 +1205,226 @@ describe('Kasa Shop Backend Integration Tests (kasa_shop_test)', () => {
       stock: 3,
       thumbnailUrl: '/uploads/products/low.png',
     });
+  });
+
+  it('auto-generates uppercase GUID codes/SKUs (immutable on update), generates unique slugs on create/rename, and sorts categories cleanly', async () => {
+    await seedAdminForTest('admin.guid@kasashop.vn');
+    const adminAuth = await loginAs('admin.guid@kasashop.vn', 'Admin123!');
+
+    // 1. Category create without code/slug -> uppercase UUID v4 + Vietnamese slug
+    const catCreate1 = await request(app)
+      .post('/api/v1/admin/categories')
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send({
+        name: 'Ô gấp gọn',
+        description: 'Gấp 3 tiện lợi',
+      });
+    expect(catCreate1.status).toBe(201);
+    const cat1 = catCreate1.body.data;
+    expect(cat1.code).toMatch(UPPERCASE_UUID_V4_REGEX);
+    expect(cat1.slug).toBe('o-gap-gon');
+
+    // 2. Category create with client-supplied code/slug -> ignored by backend
+    const catCreate2 = await request(app)
+      .post('/api/v1/admin/categories')
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send({
+        code: 'CUSTOM-CAT',
+        name: 'Ô trong suốt',
+        slug: 'custom-slug',
+        description: 'Trong suốt thời trang',
+      });
+    expect(catCreate2.status).toBe(201);
+    const cat2 = catCreate2.body.data;
+    expect(cat2.code).toMatch(UPPERCASE_UUID_V4_REGEX);
+    expect(cat2.code).not.toBe('CUSTOM-CAT');
+    expect(cat2.slug).toBe('o-trong-suot');
+
+    // 3. Duplicate exact category name -> 409
+    const dupCatName = await request(app)
+      .post('/api/v1/admin/categories')
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send({
+        name: 'Ô gấp gọn',
+        description: 'Trùng tên',
+      });
+    expect(dupCatName.status).toBe(409);
+
+    // 4. Different category name producing colliding slug -> auto suffix -2
+    const catSlugCollide = await request(app)
+      .post('/api/v1/admin/categories')
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send({
+        name: 'Ô gấp gọn!',
+        description: 'Khác tên nhưng trùng slug gốc',
+      });
+    expect(catSlugCollide.status).toBe(201);
+    expect(catSlugCollide.body.data.slug).toBe('o-gap-gon-2');
+
+    // 5. Symbol-only category name -> 400
+    const badCatName = await request(app)
+      .post('/api/v1/admin/categories')
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send({
+        name: '!!!',
+        description: 'Tên không hợp lệ',
+      });
+    expect(badCatName.status).toBe(400);
+
+    // 6. PATCH category with only code/slug -> 400
+    const emptyCatPatch = await request(app)
+      .patch(`/api/v1/admin/categories/${cat1.id}`)
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send({
+        code: 'HACK-CODE',
+        slug: 'hack-slug',
+      });
+    expect(emptyCatPatch.status).toBe(400);
+
+    // 7. PATCH category with unchanged name + client code/slug -> code & slug stay immutable
+    const keepCatPatch = await request(app)
+      .patch(`/api/v1/admin/categories/${cat1.id}`)
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send({
+        code: 'HACK-CODE',
+        slug: 'hack-slug',
+        name: 'Ô gấp gọn',
+        description: 'Mô tả mới',
+      });
+    expect(keepCatPatch.status).toBe(200);
+    expect(keepCatPatch.body.data.code).toBe(cat1.code);
+    expect(keepCatPatch.body.data.slug).toBe('o-gap-gon');
+
+    // 8. PATCH category renaming -> code immutable, slug regenerated (with suffix on collision)
+    const renameCatPatch = await request(app)
+      .patch(`/api/v1/admin/categories/${cat1.id}`)
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send({
+        code: 'HACK-CODE',
+        slug: 'hack-slug',
+        name: 'Ô trong suốt!',
+      });
+    expect(renameCatPatch.status).toBe(200);
+    expect(renameCatPatch.body.data.code).toBe(cat1.code);
+    expect(renameCatPatch.body.data.slug).toBe('o-trong-suot-2');
+
+    // 9. Product create without skuCode/slug & duplicate names -> distinct GUIDs & -2/-3 slugs
+    const baseProdPayload = {
+      categoryId: cat1.id,
+      name: 'Ô Hoa Anh Đào',
+      price: 290000,
+      stock: 8,
+      description: 'Thiết kế hoa anh đào.',
+      color: 'Hồng',
+      canopyMaterial: 'Pongee',
+      frameMaterial: 'Hợp kim nhôm',
+      dimensions: '98cm',
+      weightGrams: 310,
+    };
+
+    const prod1Res = await request(app)
+      .post('/api/v1/admin/products')
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send(baseProdPayload);
+    expect(prod1Res.status).toBe(201);
+    const prod1 = prod1Res.body.data;
+    expect(prod1.skuCode).toMatch(UPPERCASE_UUID_V4_REGEX);
+    expect(prod1.slug).toBe('o-hoa-anh-dao');
+
+    const prod2Res = await request(app)
+      .post('/api/v1/admin/products')
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send({
+        ...baseProdPayload,
+        skuCode: 'CUSTOM-SKU',
+        slug: 'custom-prod-slug',
+      });
+    expect(prod2Res.status).toBe(201);
+    const prod2 = prod2Res.body.data;
+    expect(prod2.skuCode).toMatch(UPPERCASE_UUID_V4_REGEX);
+    expect(prod2.skuCode).not.toBe('CUSTOM-SKU');
+    expect(prod2.skuCode).not.toBe(prod1.skuCode);
+    expect(prod2.slug).toBe('o-hoa-anh-dao-2');
+
+    const prod3Res = await request(app)
+      .post('/api/v1/admin/products')
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send(baseProdPayload);
+    expect(prod3Res.status).toBe(201);
+    expect(prod3Res.body.data.skuCode).toMatch(UPPERCASE_UUID_V4_REGEX);
+    expect(prod3Res.body.data.slug).toBe('o-hoa-anh-dao-3');
+
+    // 10. PATCH product with only skuCode/slug -> 400
+    const emptyProdPatch = await request(app)
+      .patch(`/api/v1/admin/products/${prod2.id}`)
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send({
+        skuCode: 'HACK-SKU',
+        slug: 'hack-prod-slug',
+      });
+    expect(emptyProdPatch.status).toBe(400);
+
+    // 11. PATCH product changing only price (unchanged name + skuCode/slug sent) -> skuCode & slug unchanged
+    const keepProdPatch = await request(app)
+      .patch(`/api/v1/admin/products/${prod2.id}`)
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send({
+        skuCode: 'HACK-SKU',
+        slug: 'hack-prod-slug',
+        name: 'Ô Hoa Anh Đào',
+        price: 310000,
+      });
+    expect(keepProdPatch.status).toBe(200);
+    expect(keepProdPatch.body.data.skuCode).toBe(prod2.skuCode);
+    expect(keepProdPatch.body.data.slug).toBe('o-hoa-anh-dao-2');
+
+    // 12. PATCH product renaming -> skuCode immutable, slug regenerated
+    const renameProdPatch = await request(app)
+      .patch(`/api/v1/admin/products/${prod2.id}`)
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`)
+      .send({
+        skuCode: 'HACK-SKU',
+        slug: 'hack-prod-slug',
+        name: 'Ô Hoa Anh Đào Phiên Bản Mới',
+      });
+    expect(renameProdPatch.status).toBe(200);
+    expect(renameProdPatch.body.data.skuCode).toBe(prod2.skuCode);
+    expect(renameProdPatch.body.data.slug).toBe('o-hoa-anh-dao-phien-ban-moi');
+
+    // 13. Category sorting: Admin createdAt DESC vs Storefront name ASC
+    await prisma.category.update({
+      where: { id: cat2.id },
+      data: { createdAt: new Date('2025-01-01T00:00:00.000Z') },
+    });
+    await prisma.category.update({
+      where: { id: cat1.id },
+      data: { createdAt: new Date('2025-02-01T00:00:00.000Z') },
+    });
+    await prisma.category.update({
+      where: { id: catSlugCollide.body.data.id },
+      data: {
+        name: 'Ô Cán Dài',
+        slug: 'o-can-dai',
+        createdAt: new Date('2025-03-01T00:00:00.000Z'),
+      },
+    });
+
+    const adminCatsRes = await request(app)
+      .get('/api/v1/admin/categories')
+      .set('Authorization', `Bearer ${adminAuth.accessToken}`);
+    expect(adminCatsRes.status).toBe(200);
+    expect(adminCatsRes.body.data.map((c: { name: string }) => c.name)).toEqual([
+      'Ô Cán Dài',
+      'Ô trong suốt!',
+      'Ô trong suốt',
+    ]);
+
+    const publicCatsRes = await request(app).get('/api/v1/categories');
+    expect(publicCatsRes.status).toBe(200);
+    expect(publicCatsRes.body.data.map((c: { name: string }) => c.name)).toEqual([
+      'Ô Cán Dài',
+      'Ô trong suốt',
+      'Ô trong suốt!',
+    ]);
   });
 });
