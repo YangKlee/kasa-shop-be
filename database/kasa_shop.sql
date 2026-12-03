@@ -74,9 +74,8 @@ CREATE TABLE IF NOT EXISTS `products` (
     `price` INTEGER NOT NULL,
     `stock` INTEGER NOT NULL DEFAULT 0,
     `description` TEXT NOT NULL,
-    `color` ENUM('BLACK', 'WHITE', 'PINK', 'RED', 'BLUE', 'NAVY', 'GREEN', 'YELLOW', 'BEIGE', 'GRAY', 'PURPLE', 'BROWN', 'TRANSPARENT', 'MULTICOLOR') NOT NULL DEFAULT 'BLACK',
-    `canopyMaterial` VARCHAR(150) NOT NULL,
-    `frameMaterial` VARCHAR(150) NOT NULL,
+    `canopyMaterial` ENUM('PONGEE', 'PONGEE_UV', 'POLYESTER', 'NYLON', 'VINYL_BLACK', 'PVC_TRANSPARENT', 'OILED_PAPER', 'SILK_LACE') NOT NULL DEFAULT 'PONGEE',
+    `frameMaterial` ENUM('ALUMINUM_ALLOY', 'CARBON_FIBER', 'FIBERGLASS', 'STAINLESS_STEEL', 'IRON_STEEL', 'WOOD', 'BAMBOO', 'MIXED_COMPOSITE') NOT NULL DEFAULT 'ALUMINUM_ALLOY',
     `dimensions` VARCHAR(150) NOT NULL,
     `weightGrams` INTEGER NOT NULL,
     `status` ENUM('ACTIVE', 'INACTIVE') NOT NULL DEFAULT 'ACTIVE',
@@ -87,7 +86,8 @@ CREATE TABLE IF NOT EXISTS `products` (
     UNIQUE INDEX `products_slug_key`(`slug`),
     INDEX `products_categoryId_idx`(`categoryId`),
     INDEX `products_status_idx`(`status`),
-    INDEX `products_color_idx`(`color`),
+    INDEX `products_canopyMaterial_idx`(`canopyMaterial`),
+    INDEX `products_frameMaterial_idx`(`frameMaterial`),
     INDEX `products_price_idx`(`price`),
     INDEX `products_createdAt_idx`(`createdAt`),
     PRIMARY KEY (`id`),
@@ -96,7 +96,19 @@ CREATE TABLE IF NOT EXISTS `products` (
         ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
--- 5. Bảng hình ảnh sản phẩm (product_images)
+-- 5. Bảng màu phối của sản phẩm (product_colors)
+CREATE TABLE IF NOT EXISTS `product_colors` (
+    `productId` VARCHAR(64) NOT NULL,
+    `color` ENUM('BLACK', 'WHITE', 'PINK', 'RED', 'BLUE', 'NAVY', 'GREEN', 'YELLOW', 'BEIGE', 'GRAY', 'PURPLE', 'BROWN', 'TRANSPARENT', 'MULTICOLOR') NOT NULL,
+
+    INDEX `product_colors_color_idx`(`color`),
+    PRIMARY KEY (`productId`, `color`),
+    CONSTRAINT `product_colors_productId_fkey`
+        FOREIGN KEY (`productId`) REFERENCES `products`(`id`)
+        ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- 6. Bảng hình ảnh sản phẩm (product_images)
 CREATE TABLE IF NOT EXISTS `product_images` (
     `id` VARCHAR(64) NOT NULL,
     `productId` VARCHAR(64) NOT NULL,
@@ -111,7 +123,7 @@ CREATE TABLE IF NOT EXISTS `product_images` (
         ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
--- 6. Bảng giỏ hàng người dùng (carts)
+-- 7. Bảng giỏ hàng người dùng (carts)
 CREATE TABLE IF NOT EXISTS `carts` (
     `id` VARCHAR(64) NOT NULL,
     `userId` VARCHAR(64) NOT NULL,
@@ -124,7 +136,7 @@ CREATE TABLE IF NOT EXISTS `carts` (
         ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
--- 7. Bảng chi tiết giỏ hàng (cart_items)
+-- 8. Bảng chi tiết giỏ hàng (cart_items)
 CREATE TABLE IF NOT EXISTS `cart_items` (
     `id` VARCHAR(64) NOT NULL,
     `cartId` VARCHAR(64) NOT NULL,
@@ -143,7 +155,7 @@ CREATE TABLE IF NOT EXISTS `cart_items` (
         ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
--- 8. Bảng đơn hàng (orders)
+-- 9. Bảng đơn hàng (orders)
 CREATE TABLE IF NOT EXISTS `orders` (
     `id` VARCHAR(64) NOT NULL,
     `orderCode` VARCHAR(64) NOT NULL,
@@ -171,7 +183,7 @@ CREATE TABLE IF NOT EXISTS `orders` (
         ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
--- 9. Bảng chi tiết đơn hàng snapshot (order_items)
+-- 10. Bảng chi tiết đơn hàng snapshot (order_items)
 CREATE TABLE IF NOT EXISTS `order_items` (
     `id` VARCHAR(64) NOT NULL,
     `orderId` VARCHAR(64) NOT NULL,
@@ -193,7 +205,7 @@ CREATE TABLE IF NOT EXISTS `order_items` (
         ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
--- 10. Bảng thanh toán đơn hàng (payments)
+-- 11. Bảng thanh toán đơn hàng (payments)
 CREATE TABLE IF NOT EXISTS `payments` (
     `id` VARCHAR(64) NOT NULL,
     `orderId` VARCHAR(64) NOT NULL,

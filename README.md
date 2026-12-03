@@ -35,17 +35,17 @@ Backend API cho hệ thống thương mại điện tử bán ô **Kasa Shop**, 
      ```
 
    - **Cách 2 (Import trực tiếp tệp SQL thuần):**
-     Sử dụng tệp [`database/kasa_shop.sql`](./database/kasa_shop.sql) (đã bao gồm `CREATE DATABASE IF NOT EXISTS kasa_shop`, `USE kasa_shop` và đủ 10 bảng + khóa ngoại, không chứa dữ liệu mẫu):
+     Sử dụng tệp [`database/kasa_shop.sql`](./database/kasa_shop.sql) (đã bao gồm `CREATE DATABASE IF NOT EXISTS kasa_shop`, `USE kasa_shop` và đủ 11 bảng + khóa ngoại, không chứa dữ liệu mẫu):
      - **HeidiSQL / phpMyAdmin / MySQL Workbench:** Mở và chạy trực tiếp tệp `database/kasa_shop.sql`.
      - **MySQL CLI:**
        ```bash
        mysql -u root < database/kasa_shop.sql
        ```
 
-   - **Cập nhật cơ sở dữ liệu đã tồn tại từ bản cũ (nâng cấp `products.color` sang `ENUM`):**
-     Nếu bạn đang dùng cơ sở dữ liệu đã khởi tạo trước đó (cột `products.color` đang là `VARCHAR`), chọn đúng tên database của bạn (ví dụ `kasa_shop`) và chạy tệp [`database/modify_product_color_enum.sql`](./database/modify_product_color_enum.sql) (hoặc chạy `npm run prisma:deploy` nếu quản lý bằng Prisma Migration):
+   - **Cập nhật cơ sở dữ liệu đã tồn tại lên bản nhiều màu (`product_colors`) & ENUM chất liệu tán / khung:**
+     Nếu bạn đang dùng cơ sở dữ liệu đã khởi tạo trước đó (kể cả bản cũ dùng `products.color` dạng `VARCHAR` hoặc bản đã nâng cấp `products.color` sang `ENUM`), hãy chọn đúng tên database của bạn (ví dụ `kasa_shop`) và chạy tệp [`database/modify_product_multi_colors_and_materials.sql`](./database/modify_product_multi_colors_and_materials.sql) (hoặc chạy `npm run prisma:deploy` nếu quản lý bằng Prisma Migration):
      ```bash
-     mysql -u root kasa_shop < database/modify_product_color_enum.sql
+     mysql --default-character-set=utf8mb4 -u root kasa_shop < database/modify_product_multi_colors_and_materials.sql
      ```
 
 4. Tạo tài khoản Admin đầu tiên (hệ thống hoàn toàn không có dữ liệu mẫu):

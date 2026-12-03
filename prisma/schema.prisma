@@ -59,6 +59,28 @@ enum ProductColor {
   MULTICOLOR
 }
 
+enum CanopyMaterial {
+  PONGEE
+  PONGEE_UV
+  POLYESTER
+  NYLON
+  VINYL_BLACK
+  PVC_TRANSPARENT
+  OILED_PAPER
+  SILK_LACE
+}
+
+enum FrameMaterial {
+  ALUMINUM_ALLOY
+  CARBON_FIBER
+  FIBERGLASS
+  STAINLESS_STEEL
+  IRON_STEEL
+  WOOD
+  BAMBOO
+  MIXED_COMPOSITE
+}
+
 model User {
   id             String         @id @default(cuid()) @db.VarChar(64)
   email          String         @unique @db.VarChar(191)
@@ -107,33 +129,44 @@ model Category {
 }
 
 model Product {
-  id             String         @id @default(cuid()) @db.VarChar(64)
-  categoryId     String         @db.VarChar(64)
-  skuCode        String         @unique @db.VarChar(64)
-  name           String         @db.VarChar(191)
-  slug           String         @unique @db.VarChar(191)
+  id             String             @id @default(cuid()) @db.VarChar(64)
+  categoryId     String             @db.VarChar(64)
+  skuCode        String             @unique @db.VarChar(64)
+  name           String             @db.VarChar(191)
+  slug           String             @unique @db.VarChar(191)
   price          Int
-  stock          Int            @default(0)
-  description    String         @db.Text
-  color          ProductColor   @default(BLACK)
-  canopyMaterial String         @db.VarChar(150)
-  frameMaterial  String         @db.VarChar(150)
-  dimensions     String         @db.VarChar(150)
+  stock          Int                @default(0)
+  description    String             @db.Text
+  canopyMaterial CanopyMaterial     @default(PONGEE)
+  frameMaterial  FrameMaterial      @default(ALUMINUM_ALLOY)
+  dimensions     String             @db.VarChar(150)
   weightGrams    Int
-  status         CatalogStatus  @default(ACTIVE)
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
-  category       Category       @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  status         CatalogStatus      @default(ACTIVE)
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  category       Category           @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  colors         ProductColorItem[]
   images         ProductImage[]
   cartItems      CartItem[]
   orderItems     OrderItem[]
 
   @@index([categoryId])
   @@index([status])
-  @@index([color])
+  @@index([canopyMaterial])
+  @@index([frameMaterial])
   @@index([price])
   @@index([createdAt])
   @@map("products")
+}
+
+model ProductColorItem {
+  productId String       @db.VarChar(64)
+  color     ProductColor
+  product   Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([productId, color])
+  @@index([color])
+  @@map("product_colors")
 }
 
 model ProductImage {
