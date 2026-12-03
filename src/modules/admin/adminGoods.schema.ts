@@ -28,22 +28,11 @@ export const adminCategoryQuerySchema = z.object({
 });
 
 export const createCategorySchema = z.object({
-  code: z
-    .string({ required_error: 'Vui lòng nhập mã danh mục.' })
-    .trim()
-    .toUpperCase()
-    .min(2, 'Mã danh mục phải có từ 2 đến 64 ký tự.')
-    .max(64, 'Mã danh mục tối đa 64 ký tự.'),
   name: z
     .string({ required_error: 'Vui lòng nhập tên danh mục.' })
     .trim()
     .min(2, 'Tên danh mục phải có từ 2 đến 191 ký tự.')
     .max(191, 'Tên danh mục tối đa 191 ký tự.'),
-  slug: z
-    .string()
-    .trim()
-    .max(191, 'Slug danh mục tối đa 191 ký tự.')
-    .optional(),
   description: z
     .string({ required_error: 'Vui lòng nhập mô tả danh mục.' })
     .trim()
@@ -71,22 +60,11 @@ export const createProductSchema = z.object({
     .string({ required_error: 'Vui lòng chọn danh mục.' })
     .trim()
     .min(1, 'Vui lòng chọn danh mục.'),
-  skuCode: z
-    .string({ required_error: 'Vui lòng nhập mã SKU.' })
-    .trim()
-    .toUpperCase()
-    .min(2, 'Mã SKU phải có từ 2 đến 64 ký tự.')
-    .max(64, 'Mã SKU tối đa 64 ký tự.'),
   name: z
     .string({ required_error: 'Vui lòng nhập tên sản phẩm.' })
     .trim()
     .min(2, 'Tên sản phẩm phải có từ 2 đến 191 ký tự.')
     .max(191, 'Tên sản phẩm tối đa 191 ký tự.'),
-  slug: z
-    .string()
-    .trim()
-    .max(191, 'Slug sản phẩm tối đa 191 ký tự.')
-    .optional(),
   price: z.coerce
     .number({ required_error: 'Vui lòng nhập giá bán.' })
     .int('Giá bán phải là số nguyên VND.')

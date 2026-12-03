@@ -20,7 +20,7 @@ const PRODUCT_PUBLIC_INCLUDE = {
 export async function getActiveCategories() {
   const categories = await prisma.category.findMany({
     where: { status: 'ACTIVE' },
-    orderBy: { code: 'asc' },
+    orderBy: { name: 'asc' },
     include: {
       _count: {
         select: {

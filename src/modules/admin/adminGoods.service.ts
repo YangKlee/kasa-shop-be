@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../../config/prisma';
 import { AppError } from '../../utils/errors';
@@ -11,6 +12,67 @@ import type {
   UpdateCategoryInput,
   UpdateProductInput,
 } from './adminGoods.schema';
+
+const MAX_SLUG_LENGTH = 191;
+
+/**
+ * Generates an uppercase UUID v4 identifier for category codes and product SKUs.
+ */
+function generateGuidCode(): string {
+  return randomUUID().toUpperCase();
+}
+
+function buildSlugCandidate(baseSlug: string, suffixNumber: number): string {
+  if (suffixNumber <= 1) {
+    return baseSlug;
+  }
+  const suffix = `-${suffixNumber}`;
+  const maxBaseLength = MAX_SLUG_LENGTH - suffix.length;
+  const trimmedBase =
+    baseSlug.slice(0, maxBaseLength).replace(/-+$/g, '') ||
+    baseSlug.slice(0, maxBaseLength);
+  return `${trimmedBase}${suffix}`;
+}
+
+/**
+ * Generates a unique Vietnamese slug (<= 191 chars), appending -2, -3, ... on collision.
+ */
+async function generateUniqueSlug(
+  entity: 'category' | 'product',
+  name: string,
+  excludeId?: string,
+): Promise<string> {
+  const rawBase = slugifyVietnamese(name);
+  if (!rawBase) {
+    throw new AppError(
+      400,
+      entity === 'category'
+        ? 'Không thể tạo slug hợp lệ từ tên danh mục.'
+        : 'Không thể tạo slug hợp lệ cho sản phẩm.',
+    );
+  }
+
+  const baseSlug =
+    rawBase.slice(0, MAX_SLUG_LENGTH).replace(/-+$/g, '') ||
+    rawBase.slice(0, MAX_SLUG_LENGTH);
+
+  for (let suffixNumber = 1; ; suffixNumber += 1) {
+    const candidate = buildSlugCandidate(baseSlug, suffixNumber);
+    const where = {
+      slug: candidate,
+      ...(excludeId ? { id: { not: excludeId } } : {}),
+    };
+
+    const existing =
+      entity === 'category'
+        ? await prisma.category.findFirst({ where, select: { id: true } })
+        : await prisma.product.findFirst({ where, select: { id: true } });
+
+    if (!existing) {
+      return candidate;
+    }
+  }
+}
 
 const ADMIN_PRODUCT_INCLUDE = {
   category: {
@@ -60,7 +122,7 @@ export async function listCategories(query: AdminCategoryQueryInput) {
 
   return prisma.category.findMany({
     where,
-    orderBy: [{ code: 'asc' }, { createdAt: 'desc' }],
+    orderBy: [{ createdAt: 'desc' }],
     include: {
       _count: {
         select: { products: true },
@@ -70,31 +132,21 @@ export async function listCategories(query: AdminCategoryQueryInput) {
 }
 
 export async function createCategory(input: CreateCategoryInput) {
-  const slug =
-    input.slug && input.slug.length > 0
-      ? slugifyVietnamese(input.slug)
-      : slugifyVietnamese(input.name);
-
-  if (!slug) {
-    throw new AppError(400, 'Không thể tạo slug hợp lệ từ tên danh mục.');
-  }
-
-  const conflict = await prisma.category.findFirst({
-    where: {
-      OR: [{ code: input.code }, { name: input.name }, { slug }],
-    },
+  const duplicateName = await prisma.category.findFirst({
+    where: { name: input.name },
+    select: { id: true },
   });
 
-  if (conflict) {
-    throw new AppError(
-      409,
-      'Mã, tên hoặc slug danh mục đã tồn tại trong hệ thống.',
-    );
+  if (duplicateName) {
+    throw new AppError(409, 'Tên danh mục đã tồn tại trong hệ thống.');
   }
+
+  const slug = await generateUniqueSlug('category', input.name);
+  const code = generateGuidCode();
 
   return prisma.category.create({
     data: {
-      code: input.code,
+      code,
       name: input.name,
       slug,
       description: input.description,
@@ -112,39 +164,31 @@ export async function updateCategory(id: string, input: UpdateCategoryInput) {
     throw new AppError(404, 'Không tìm thấy danh mục.');
   }
 
-  const nextCode = input.code ?? existing.code;
-  const nextName = input.name ?? existing.name;
-  const nextSlug =
-    input.slug !== undefined
-      ? slugifyVietnamese(input.slug)
-      : input.name !== undefined
-        ? slugifyVietnamese(input.name)
-        : existing.slug;
+  const nameChanged = input.name !== undefined && input.name !== existing.name;
 
-  if (!nextSlug) {
-    throw new AppError(400, 'Slug danh mục không hợp lệ.');
+  if (nameChanged) {
+    const duplicateName = await prisma.category.findFirst({
+      where: {
+        id: { not: id },
+        name: input.name,
+      },
+      select: { id: true },
+    });
+
+    if (duplicateName) {
+      throw new AppError(409, 'Tên danh mục đã tồn tại trong hệ thống.');
+    }
   }
 
-  const conflict = await prisma.category.findFirst({
-    where: {
-      id: { not: id },
-      OR: [{ code: nextCode }, { name: nextName }, { slug: nextSlug }],
-    },
-  });
-
-  if (conflict) {
-    throw new AppError(
-      409,
-      'Mã, tên hoặc slug danh mục trùng với danh mục khác.',
-    );
-  }
+  const nextSlug = nameChanged
+    ? await generateUniqueSlug('category', input.name!, id)
+    : existing.slug;
 
   return prisma.category.update({
     where: { id },
     data: {
-      code: nextCode,
-      name: nextName,
-      slug: nextSlug,
+      ...(input.name !== undefined ? { name: input.name } : {}),
+      ...(nameChanged ? { slug: nextSlug } : {}),
       ...(input.description !== undefined
         ? { description: input.description }
         : {}),
@@ -240,34 +284,14 @@ export async function createProduct(input: CreateProductInput) {
     throw new AppError(404, 'Danh mục được chọn không tồn tại.');
   }
 
-  const slug =
-    input.slug && input.slug.length > 0
-      ? slugifyVietnamese(input.slug)
-      : slugifyVietnamese(input.name);
-
-  if (!slug) {
-    throw new AppError(400, 'Không thể tạo slug hợp lệ cho sản phẩm.');
-  }
-
-  const conflict = await prisma.product.findFirst({
-    where: {
-      OR: [{ skuCode: input.skuCode }, { slug }],
-    },
-  });
-
-  if (conflict) {
-    throw new AppError(
-      409,
-      'Mã SKU hoặc slug sản phẩm đã tồn tại trong hệ thống.',
-    );
-  }
-
+  const slug = await generateUniqueSlug('product', input.name);
+  const skuCode = generateGuidCode();
   const normalizedImages = normalizeProductImages(input.images);
 
   return prisma.product.create({
     data: {
       categoryId: input.categoryId,
-      skuCode: input.skuCode,
+      skuCode,
       name: input.name,
       slug,
       price: input.price,
@@ -303,28 +327,10 @@ export async function updateProduct(id: string, input: UpdateProductInput) {
     }
   }
 
-  const nextSku = input.skuCode ?? existing.skuCode;
-  const nextSlug =
-    input.slug !== undefined
-      ? slugifyVietnamese(input.slug)
-      : input.name !== undefined && input.slug === undefined
-        ? existing.slug
-        : existing.slug;
-
-  if (!nextSlug) {
-    throw new AppError(400, 'Slug sản phẩm không hợp lệ.');
-  }
-
-  const conflict = await prisma.product.findFirst({
-    where: {
-      id: { not: id },
-      OR: [{ skuCode: nextSku }, { slug: nextSlug }],
-    },
-  });
-
-  if (conflict) {
-    throw new AppError(409, 'Mã SKU hoặc slug trùng với sản phẩm khác.');
-  }
+  const nameChanged = input.name !== undefined && input.name !== existing.name;
+  const nextSlug = nameChanged
+    ? await generateUniqueSlug('product', input.name!, id)
+    : existing.slug;
 
   return prisma.$transaction(async (tx) => {
     if (input.images !== undefined) {
@@ -346,9 +352,8 @@ export async function updateProduct(id: string, input: UpdateProductInput) {
         ...(input.categoryId !== undefined
           ? { categoryId: input.categoryId }
           : {}),
-        ...(input.skuCode !== undefined ? { skuCode: input.skuCode } : {}),
         ...(input.name !== undefined ? { name: input.name } : {}),
-        ...(input.slug !== undefined ? { slug: nextSlug } : {}),
+        ...(nameChanged ? { slug: nextSlug } : {}),
         ...(input.price !== undefined ? { price: input.price } : {}),
         ...(input.stock !== undefined ? { stock: input.stock } : {}),
         ...(input.description !== undefined
