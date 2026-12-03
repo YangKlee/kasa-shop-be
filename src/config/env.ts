@@ -1,5 +1,70 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
+import fs from 'node:fs';
+import path from 'node:path';
 import { z } from 'zod';
+
+export interface ResolveEnvFilesOptions {
+  cwd?: string;
+  argv?: string[];
+  envVars?: NodeJS.ProcessEnv;
+  existsSync?: (filePath: string) => boolean;
+}
+
+/**
+ * Determine whether the process was started in development env mode.
+ */
+export function isDevelopmentEnvMode(
+  argv: string[] = process.argv,
+  envVars: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return argv.includes('--env=development') || envVars.APP_ENV === 'development';
+}
+
+/**
+ * Resolve existing env files in priority order (.env.development -> .env in dev mode, .env only in prod).
+ */
+export function resolveEnvFiles(options: ResolveEnvFilesOptions = {}): string[] {
+  const cwd = options.cwd ?? process.cwd();
+  const argv = options.argv ?? process.argv;
+  const envVars = options.envVars ?? process.env;
+  const existsSync = options.existsSync ?? fs.existsSync;
+
+  const explicitEnvFile = envVars.ENV_FILE?.trim();
+  const defaultEnvPath = path.resolve(cwd, '.env');
+
+  let candidates: string[];
+  if (explicitEnvFile) {
+    candidates = [path.resolve(cwd, explicitEnvFile), defaultEnvPath];
+  } else if (isDevelopmentEnvMode(argv, envVars)) {
+    candidates = [path.resolve(cwd, '.env.development'), defaultEnvPath];
+  } else {
+    candidates = [defaultEnvPath];
+  }
+
+  const seen = new Set<string>();
+  const resolved: string[] = [];
+  for (const candidate of candidates) {
+    if (seen.has(candidate)) continue;
+    seen.add(candidate);
+    if (existsSync(candidate)) {
+      resolved.push(candidate);
+    }
+  }
+  return resolved;
+}
+
+/**
+ * Load resolved env files in order without overriding earlier or already-set variables.
+ */
+export function loadEnvFiles(options: ResolveEnvFilesOptions = {}): string[] {
+  const files = resolveEnvFiles(options);
+  for (const filePath of files) {
+    dotenv.config({ path: filePath, override: false });
+  }
+  return files;
+}
+
+loadEnvFiles();
 
 const envSchema = z.object({
   PORT: z.coerce.number().int().positive().default(4000),

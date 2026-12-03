@@ -4,7 +4,7 @@
   "description": "Kasa Shop — Backend RESTful API (Node.js + TypeScript + Express + Prisma ORM + MySQL 8)",
   "private": true,
   "scripts": {
-    "dev": "tsx watch src/server.ts",
+    "dev": "tsx watch src/server.ts --env=development",
     "build": "tsc",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
@@ -12,7 +12,7 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
     "create-admin": "node dist/scripts/createAdmin.js",
-    "create-admin:dev": "tsx src/scripts/createAdmin.ts",
+    "create-admin:dev": "tsx src/scripts/createAdmin.ts --env=development",
     "test": "vitest run"
   },
   "dependencies": {

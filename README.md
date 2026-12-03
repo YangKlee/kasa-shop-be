@@ -13,6 +13,7 @@ Backend API cho hệ thống thương mại điện tử bán ô **Kasa Shop**, 
    ```bash
    cp .env.example .env
    ```
+   Hoặc tạo riêng tệp `.env.development` (đã được `.gitignore` bỏ qua) cho môi trường phát triển cục bộ. Khi chạy `npm run dev` hoặc `npm run create-admin:dev` (truyền `--env=development` hoặc đặt `APP_ENV=development`), hệ thống sẽ ưu tiên nạp `.env.development` trước rồi mới fallback sang `.env`; khi chạy `npm start` hoặc `npm run create-admin` ở chế độ production, hệ thống chỉ nạp `.env`.
    Cập nhật `DATABASE_URL`, `TEST_DATABASE_URL`, các khóa `JWT_*`, thông tin ngân hàng mock (`BANK_*`) và thông tin tạo Admin đầu tiên (`ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_FULL_NAME`, `ADMIN_PHONE`).
 
 2. Cài đặt phụ thuộc và tạo Prisma Client:
