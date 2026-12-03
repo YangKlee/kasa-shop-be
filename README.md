@@ -41,6 +41,12 @@ Backend API cho hệ thống thương mại điện tử bán ô **Kasa Shop**, 
        mysql -u root < database/kasa_shop.sql
        ```
 
+   - **Cập nhật cơ sở dữ liệu đã tồn tại từ bản cũ (nâng cấp `products.color` sang `ENUM`):**
+     Nếu bạn đang dùng cơ sở dữ liệu đã khởi tạo trước đó (cột `products.color` đang là `VARCHAR`), chọn đúng tên database của bạn (ví dụ `kasa_shop`) và chạy tệp [`database/modify_product_color_enum.sql`](./database/modify_product_color_enum.sql) (hoặc chạy `npm run prisma:deploy` nếu quản lý bằng Prisma Migration):
+     ```bash
+     mysql -u root kasa_shop < database/modify_product_color_enum.sql
+     ```
+
 4. Tạo tài khoản Admin đầu tiên (hệ thống hoàn toàn không có dữ liệu mẫu):
    ```bash
    npm run create-admin

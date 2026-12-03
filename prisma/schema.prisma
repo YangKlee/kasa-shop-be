@@ -42,6 +42,23 @@ enum PaymentStatus {
   REFUNDED
 }
 
+enum ProductColor {
+  BLACK
+  WHITE
+  PINK
+  RED
+  BLUE
+  NAVY
+  GREEN
+  YELLOW
+  BEIGE
+  GRAY
+  PURPLE
+  BROWN
+  TRANSPARENT
+  MULTICOLOR
+}
+
 model User {
   id             String         @id @default(cuid()) @db.VarChar(64)
   email          String         @unique @db.VarChar(191)
@@ -98,7 +115,7 @@ model Product {
   price          Int
   stock          Int            @default(0)
   description    String         @db.Text
-  color          String         @db.VarChar(100)
+  color          ProductColor   @default(BLACK)
   canopyMaterial String         @db.VarChar(150)
   frameMaterial  String         @db.VarChar(150)
   dimensions     String         @db.VarChar(150)
@@ -113,6 +130,7 @@ model Product {
 
   @@index([categoryId])
   @@index([status])
+  @@index([color])
   @@index([price])
   @@index([createdAt])
   @@map("products")
