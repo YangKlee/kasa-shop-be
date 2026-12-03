@@ -240,6 +240,10 @@ export async function listProducts(query: AdminProductQueryInput) {
     where.categoryId = query.categoryId;
   }
 
+  if (query.color) {
+    where.color = query.color;
+  }
+
   if (query.keyword && query.keyword.length > 0) {
     where.OR = [
       { name: { contains: query.keyword } },

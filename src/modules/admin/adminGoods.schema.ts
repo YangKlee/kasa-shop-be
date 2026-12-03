@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PRODUCT_COLORS } from '../../utils/productColors';
 
 const imageUrlValidator = z
   .string()
@@ -50,6 +51,14 @@ export const updateCategorySchema = createCategorySchema
 export const adminProductQuerySchema = z.object({
   keyword: z.string().trim().optional(),
   categoryId: z.string().trim().optional(),
+  color: z.preprocess(
+    (val) => (val === '' || val === 'ALL' ? undefined : val),
+    z
+      .enum(PRODUCT_COLORS, {
+        errorMap: () => ({ message: 'Màu sắc lọc không hợp lệ.' }),
+      })
+      .optional(),
+  ),
   status: z.enum(['ALL', 'ACTIVE', 'INACTIVE']).default('ALL'),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
@@ -78,11 +87,12 @@ export const createProductSchema = z.object({
     .trim()
     .min(1, 'Vui lòng nhập mô tả sản phẩm.')
     .max(5000, 'Mô tả sản phẩm tối đa 5000 ký tự.'),
-  color: z
-    .string({ required_error: 'Vui lòng nhập màu sắc.' })
-    .trim()
-    .min(1, 'Vui lòng nhập màu sắc.')
-    .max(100, 'Màu sắc tối đa 100 ký tự.'),
+  color: z.enum(PRODUCT_COLORS, {
+    errorMap: () => ({
+      message:
+        'Màu sắc không hợp lệ. Vui lòng chọn màu trong danh sách cho phép.',
+    }),
+  }),
   canopyMaterial: z
     .string({ required_error: 'Vui lòng nhập chất liệu tán.' })
     .trim()

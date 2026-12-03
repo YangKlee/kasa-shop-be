@@ -3,6 +3,7 @@ import { env } from '../config/env';
 
 export const SHIPPING_FEE = 30_000;
 export const FREE_SHIPPING_THRESHOLD = 500_000;
+export const DEFAULT_NO_IMAGE_URL = '/images/products/no-image.svg';
 
 export function calculateShippingTotals(subtotalAmount: number) {
   const shippingFee =
@@ -23,7 +24,7 @@ export function resolveThumbnailUrl(
   images?: Array<{ imageUrl: string; isThumbnail: boolean; sortOrder: number }>,
 ): string {
   if (!images || images.length === 0) {
-    return '/images/products/fallback.svg';
+    return DEFAULT_NO_IMAGE_URL;
   }
   const sorted = [...images].sort((a, b) => a.sortOrder - b.sortOrder);
   const thumb = sorted.find((img) => img.isThumbnail);

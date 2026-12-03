@@ -61,6 +61,16 @@ export async function queryProducts(query: ProductQueryInput) {
     };
   }
 
+  const selectedColors = Array.from(
+    new Set([
+      ...(query.colors ?? []),
+      ...(query.color ? [query.color] : []),
+    ]),
+  );
+  if (selectedColors.length > 0) {
+    where.color = { in: selectedColors };
+  }
+
   let orderBy: Prisma.ProductOrderByWithRelationInput[];
   if (query.sort === 'price_asc') {
     orderBy = [{ price: 'asc' }, { createdAt: 'desc' }];
@@ -72,7 +82,7 @@ export async function queryProducts(query: ProductQueryInput) {
 
   const skip = (query.page - 1) * query.limit;
 
-  const [totalItems, items] = await Promise.all([
+  const [totalItems, items, priceAgg] = await Promise.all([
     prisma.product.count({ where }),
     prisma.product.findMany({
       where,
@@ -81,7 +91,22 @@ export async function queryProducts(query: ProductQueryInput) {
       take: query.limit,
       include: PRODUCT_PUBLIC_INCLUDE,
     }),
+    prisma.product.aggregate({
+      where: {
+        status: 'ACTIVE',
+        category: { status: 'ACTIVE' },
+      },
+      _max: { price: true },
+    }),
   ]);
+
+  const DEFAULT_MAX_PRICE = 1_000_000;
+  const PRICE_STEP_ROUNDING = 100_000;
+  const rawMaxPrice = priceAgg._max.price ?? 0;
+  const maxPrice =
+    rawMaxPrice > DEFAULT_MAX_PRICE
+      ? Math.ceil(rawMaxPrice / PRICE_STEP_ROUNDING) * PRICE_STEP_ROUNDING
+      : DEFAULT_MAX_PRICE;
 
   const totalPages = totalItems === 0 ? 0 : Math.ceil(totalItems / query.limit);
 
@@ -92,6 +117,10 @@ export async function queryProducts(query: ProductQueryInput) {
       limit: query.limit,
       totalItems,
       totalPages,
+    },
+    priceRange: {
+      min: 0,
+      max: maxPrice,
     },
   };
 }
