@@ -2,6 +2,10 @@ import { randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../../config/prisma';
 import { AppError } from '../../utils/errors';
+import {
+  formatProductColors,
+  type ProductColorValue,
+} from '../../utils/productColors';
 import { slugifyVietnamese } from '../../utils/validation';
 import type {
   AdminCategoryQueryInput,
@@ -84,6 +88,11 @@ const ADMIN_PRODUCT_INCLUDE = {
       status: true,
     },
   },
+  colors: {
+    select: {
+      color: true,
+    },
+  },
   images: {
     orderBy: [{ sortOrder: 'asc' as const }, { isThumbnail: 'desc' as const }],
   },
@@ -93,6 +102,15 @@ const ADMIN_PRODUCT_INCLUDE = {
     },
   },
 };
+
+function serializeAdminProduct<
+  T extends { colors: ReadonlyArray<{ color: ProductColorValue }> },
+>(product: T) {
+  return {
+    ...product,
+    colors: formatProductColors(product.colors),
+  };
+}
 
 function normalizeProductImages(images: ProductImageInput[]) {
   if (images.length === 0) return [];
@@ -241,7 +259,7 @@ export async function listProducts(query: AdminProductQueryInput) {
   }
 
   if (query.color) {
-    where.color = query.color;
+    where.colors = { some: { color: query.color } };
   }
 
   if (query.keyword && query.keyword.length > 0) {
@@ -268,7 +286,7 @@ export async function listProducts(query: AdminProductQueryInput) {
   const totalPages = totalItems === 0 ? 0 : Math.ceil(totalItems / query.limit);
 
   return {
-    items,
+    items: items.map(serializeAdminProduct),
     pagination: {
       page: query.page,
       limit: query.limit,
@@ -292,7 +310,7 @@ export async function createProduct(input: CreateProductInput) {
   const skuCode = generateGuidCode();
   const normalizedImages = normalizeProductImages(input.images);
 
-  return prisma.product.create({
+  const created = await prisma.product.create({
     data: {
       categoryId: input.categoryId,
       skuCode,
@@ -301,18 +319,22 @@ export async function createProduct(input: CreateProductInput) {
       price: input.price,
       stock: input.stock,
       description: input.description,
-      color: input.color,
       canopyMaterial: input.canopyMaterial,
       frameMaterial: input.frameMaterial,
       dimensions: input.dimensions,
       weightGrams: input.weightGrams,
       status: input.status,
+      colors: {
+        create: input.colors.map((color) => ({ color })),
+      },
       ...(normalizedImages.length > 0
         ? { images: { create: normalizedImages } }
         : {}),
     },
     include: ADMIN_PRODUCT_INCLUDE,
   });
+
+  return serializeAdminProduct(created);
 }
 
 export async function updateProduct(id: string, input: UpdateProductInput) {
@@ -336,7 +358,17 @@ export async function updateProduct(id: string, input: UpdateProductInput) {
     ? await generateUniqueSlug('product', input.name!, id)
     : existing.slug;
 
-  return prisma.$transaction(async (tx) => {
+  const updated = await prisma.$transaction(async (tx) => {
+    if (input.colors !== undefined) {
+      await tx.productColorItem.deleteMany({ where: { productId: id } });
+      await tx.productColorItem.createMany({
+        data: input.colors.map((color) => ({
+          productId: id,
+          color,
+        })),
+      });
+    }
+
     if (input.images !== undefined) {
       await tx.productImage.deleteMany({ where: { productId: id } });
       const normalized = normalizeProductImages(input.images);
@@ -363,7 +395,6 @@ export async function updateProduct(id: string, input: UpdateProductInput) {
         ...(input.description !== undefined
           ? { description: input.description }
           : {}),
-        ...(input.color !== undefined ? { color: input.color } : {}),
         ...(input.canopyMaterial !== undefined
           ? { canopyMaterial: input.canopyMaterial }
           : {}),
@@ -381,6 +412,8 @@ export async function updateProduct(id: string, input: UpdateProductInput) {
       include: ADMIN_PRODUCT_INCLUDE,
     });
   });
+
+  return serializeAdminProduct(updated);
 }
 
 export async function updateProductStock(id: string, stock: number) {
@@ -389,11 +422,13 @@ export async function updateProductStock(id: string, stock: number) {
     throw new AppError(404, 'Không tìm thấy sản phẩm.');
   }
 
-  return prisma.product.update({
+  const updated = await prisma.product.update({
     where: { id },
     data: { stock },
     include: ADMIN_PRODUCT_INCLUDE,
   });
+
+  return serializeAdminProduct(updated);
 }
 
 export async function deleteProduct(id: string) {
@@ -414,7 +449,7 @@ export async function deleteProduct(id: string) {
     });
     return {
       mode: 'DEACTIVATED' as const,
-      product,
+      product: serializeAdminProduct(product),
     };
   }
 

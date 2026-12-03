@@ -1,6 +1,10 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../../config/prisma';
 import { AppError } from '../../utils/errors';
+import {
+  formatProductColors,
+  type ProductColorValue,
+} from '../../utils/productColors';
 import type { ProductQueryInput } from './catalog.schema';
 
 const PRODUCT_PUBLIC_INCLUDE = {
@@ -12,10 +16,24 @@ const PRODUCT_PUBLIC_INCLUDE = {
       slug: true,
     },
   },
+  colors: {
+    select: {
+      color: true,
+    },
+  },
   images: {
     orderBy: [{ sortOrder: 'asc' as const }, { isThumbnail: 'desc' as const }],
   },
 };
+
+function serializePublicProduct<
+  T extends { colors: ReadonlyArray<{ color: ProductColorValue }> },
+>(product: T) {
+  return {
+    ...product,
+    colors: formatProductColors(product.colors),
+  };
+}
 
 export async function getActiveCategories() {
   const categories = await prisma.category.findMany({
@@ -68,7 +86,29 @@ export async function queryProducts(query: ProductQueryInput) {
     ]),
   );
   if (selectedColors.length > 0) {
-    where.color = { in: selectedColors };
+    where.AND = selectedColors.map((color) => ({
+      colors: { some: { color } },
+    }));
+  }
+
+  const selectedCanopyMaterials = Array.from(
+    new Set([
+      ...(query.canopyMaterials ?? []),
+      ...(query.canopyMaterial ? [query.canopyMaterial] : []),
+    ]),
+  );
+  if (selectedCanopyMaterials.length > 0) {
+    where.canopyMaterial = { in: selectedCanopyMaterials };
+  }
+
+  const selectedFrameMaterials = Array.from(
+    new Set([
+      ...(query.frameMaterials ?? []),
+      ...(query.frameMaterial ? [query.frameMaterial] : []),
+    ]),
+  );
+  if (selectedFrameMaterials.length > 0) {
+    where.frameMaterial = { in: selectedFrameMaterials };
   }
 
   let orderBy: Prisma.ProductOrderByWithRelationInput[];
@@ -111,7 +151,7 @@ export async function queryProducts(query: ProductQueryInput) {
   const totalPages = totalItems === 0 ? 0 : Math.ceil(totalItems / query.limit);
 
   return {
-    items,
+    items: items.map(serializePublicProduct),
     pagination: {
       page: query.page,
       limit: query.limit,
@@ -151,5 +191,8 @@ export async function getProductBySlug(slug: string) {
     include: PRODUCT_PUBLIC_INCLUDE,
   });
 
-  return { product, relatedProducts };
+  return {
+    product: serializePublicProduct(product),
+    relatedProducts: relatedProducts.map(serializePublicProduct),
+  };
 }

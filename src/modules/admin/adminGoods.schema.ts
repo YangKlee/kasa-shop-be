@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { PRODUCT_COLORS } from '../../utils/productColors';
+import {
+  CANOPY_MATERIALS,
+  FRAME_MATERIALS,
+  PRODUCT_COLORS,
+} from '../../utils/productColors';
 
 const imageUrlValidator = z
   .string()
@@ -87,22 +91,33 @@ export const createProductSchema = z.object({
     .trim()
     .min(1, 'Vui lòng nhập mô tả sản phẩm.')
     .max(5000, 'Mô tả sản phẩm tối đa 5000 ký tự.'),
-  color: z.enum(PRODUCT_COLORS, {
+  colors: z
+    .array(
+      z.enum(PRODUCT_COLORS, {
+        errorMap: () => ({
+          message:
+            'Màu sắc không hợp lệ. Vui lòng chọn màu trong danh sách cho phép.',
+        }),
+      }),
+      {
+        required_error: 'Vui lòng chọn ít nhất 1 màu sắc.',
+        invalid_type_error: 'Danh sách màu sắc không hợp lệ.',
+      },
+    )
+    .min(1, 'Vui lòng chọn ít nhất 1 màu sắc.')
+    .transform((list) => Array.from(new Set(list))),
+  canopyMaterial: z.enum(CANOPY_MATERIALS, {
     errorMap: () => ({
       message:
-        'Màu sắc không hợp lệ. Vui lòng chọn màu trong danh sách cho phép.',
+        'Chất liệu tán không hợp lệ. Vui lòng chọn trong danh sách cho phép.',
     }),
   }),
-  canopyMaterial: z
-    .string({ required_error: 'Vui lòng nhập chất liệu tán.' })
-    .trim()
-    .min(1, 'Vui lòng nhập chất liệu tán.')
-    .max(150, 'Chất liệu tán tối đa 150 ký tự.'),
-  frameMaterial: z
-    .string({ required_error: 'Vui lòng nhập chất liệu khung.' })
-    .trim()
-    .min(1, 'Vui lòng nhập chất liệu khung.')
-    .max(150, 'Chất liệu khung tối đa 150 ký tự.'),
+  frameMaterial: z.enum(FRAME_MATERIALS, {
+    errorMap: () => ({
+      message:
+        'Chất liệu khung không hợp lệ. Vui lòng chọn trong danh sách cho phép.',
+    }),
+  }),
   dimensions: z
     .string({ required_error: 'Vui lòng nhập kích thước.' })
     .trim()
